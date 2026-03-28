@@ -1,0 +1,16 @@
+Binaries/
+Build/
+Intermediate/
+DerivedDataCache/
+Saved/
+.vscode/
+.vs/
+.idea/
+.Rider/
+*.VC.db
+*.opendb
+*.opensdf
+*.sdf
+*.sln
+*.suo
+*.code-workspace
