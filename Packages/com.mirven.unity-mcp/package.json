@@ -1,0 +1,19 @@
+{
+  "name": "com.mirven.unity-mcp",
+  "version": "0.1.0",
+  "displayName": "Unity MCP (Mirven)",
+  "description": "An MCP server that runs inside the Unity Editor. Pure C#, no Python or Node: connect Claude Code, Cursor, VS Code or Codex straight to http://127.0.0.1:8765/mcp and let the agent compile, inspect, build scenes and see screenshots.",
+  "unity": "2021.3",
+  "keywords": ["mcp", "ai", "agent", "claude", "cursor", "codex", "llm", "editor"],
+  "author": {
+    "name": "Mirven",
+    "url": "https://mirven.app"
+  },
+  "license": "MIT",
+  "documentationUrl": "https://github.com/siiplasplas/unity-mcp#readme",
+  "changelogUrl": "https://github.com/siiplasplas/unity-mcp/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/siiplasplas/unity-mcp/blob/main/LICENSE",
+  "dependencies": {
+    "com.unity.modules.imgui": "1.0.0"
+  }
+}

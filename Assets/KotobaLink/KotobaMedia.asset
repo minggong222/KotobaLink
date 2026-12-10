@@ -13,6 +13,13 @@ MonoBehaviour:
   m_Name: KotobaMedia
   m_EditorClassIdentifier: Assembly-CSharp::KotobaLink.KotobaMedia
   Artwork:
+  - {fileID: 21300000, guid: 8d49e6d6cda84327838f463c0a7dabfe, type: 3}
+  - {fileID: 21300000, guid: a666e214ef584f3e8584ca24de1a34a2, type: 3}
+  - {fileID: 21300000, guid: ca75bb34b7d64cb99dbc25a4b10f09b9, type: 3}
+  - {fileID: 21300000, guid: 60a1bff9080c4151b9aa66d682d49cdc, type: 3}
+  - {fileID: 21300000, guid: 22d3924d39b640258784f3c258f671fa, type: 3}
+  - {fileID: 21300000, guid: f7818e74da2d4eeebb4065b4dcff4461, type: 3}
+  - {fileID: 21300000, guid: 750c36d974b7473faa702fcaa40ba7e4, type: 3}
   - {fileID: 21300000, guid: d5f843054d0c5a6590e915c928f04be6, type: 3}
   - {fileID: 21300000, guid: 0c35c13a4d615de883f540c087188dfa, type: 3}
   - {fileID: 21300000, guid: 14959007df2a515ca2dfb78496b7880e, type: 3}
@@ -28,8 +35,21 @@ MonoBehaviour:
   - {fileID: 21300000, guid: 0325a0be6b305e97a8ddf66e9f42109f, type: 3}
   - {fileID: 21300000, guid: 014fd5c2ab7b5e338df1d09766ad7d86, type: 3}
   - {fileID: 21300000, guid: 4097e59944e8544886732a3ddc40dc56, type: 3}
+  - {fileID: 21300000, guid: 0e13c2b0e04e4975b9a9b55c9f4f5d36, type: 3}
+  - {fileID: 21300000, guid: ac478c0db4d14dc99f3b937f9fe79af2, type: 3}
+  - {fileID: 21300000, guid: c452c7cf511441ec87c9390f33f8eb83, type: 3}
+  - {fileID: 21300000, guid: 7c5cbc4a8b4d435aaf40c7915f08ce1e, type: 3}
+  - {fileID: 21300000, guid: a97d53e966554bd78c05f7886d21cb05, type: 3}
+  - {fileID: 21300000, guid: a11b84d605454b0b9afe47943e746a03, type: 3}
+  - {fileID: 21300000, guid: 9f80ea84b0a24ec1a8d9009fc7c28cb6, type: 3}
+  - {fileID: 21300000, guid: 19cdb5f1b9c64bcaaef220ce522dd3de, type: 3}
+  - {fileID: 21300000, guid: 936d6edc7b6e4e71947c8329fa29dd21, type: 3}
+  - {fileID: 21300000, guid: 498e0724401e4da792e19ac4d2229b0b, type: 3}
+  - {fileID: 21300000, guid: ef919c4d0fcd4efea94ca99d373007cd, type: 3}
+  - {fileID: 21300000, guid: 840077b5d1b944a69bc11a324c2e90de, type: 3}
   Dictionary: {fileID: 4900000, guid: 21b344818641529088266faf2c566e3a, type: 3}
   Font: {fileID: 12800000, guid: 525ec8087855aca4d96890ad73b59a77, type: 3}
+  DisplayFont: {fileID: 12800000, guid: edc22bbf41db4c5a844aca833282c2f4, type: 3}
   Music: {fileID: 8300000, guid: ca4a14e9a05651fc98ac438986ff7434, type: 3}
   Tile: {fileID: 8300000, guid: d7fb085d96be5b1c8cd358637fb388a6, type: 3}
   Move: {fileID: 8300000, guid: 8449440ee8be5f9c9a01eda43c4d8b7b, type: 3}

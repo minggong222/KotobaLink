@@ -16,22 +16,21 @@ namespace KotobaLink
         private bool inspected;
         private float pressedAt;
         private int pointerId;
-        private bool highlight;
+        private Color? glow;
 
-        public void Bind(BoardScreen controller, Match.Tile value, Match.Cell? position, bool hinted)
+        public void Bind(BoardScreen controller, Match.Tile value, Match.Cell? position, Color? glowColor)
         {
             screen = controller;
             tile = value;
             cell = position;
-            highlight = hinted;
+            glow = glowColor;
             Letter.text = tile.Letter.ToString();
         }
 
         private void Update()
         {
-            if (highlight)
-                Artwork.color = Color.Lerp(Color.white, new Color(1, .84f, .28f),
-                    Mathf.PingPong(Time.unscaledTime * 2, 1));
+            if (glow is Color color)
+                Artwork.color = Color.Lerp(Color.white, color, Mathf.PingPong(Time.unscaledTime * 2, 1));
             if (held && !inspected && Time.unscaledTime - pressedAt >= .5f)
             {
                 inspected = true;
@@ -60,7 +59,7 @@ namespace KotobaLink
             if (eventData.button == PointerEventData.InputButton.Right)
                 screen.Inspect(cell);
             else if (!inspected && pointerId == eventData.pointerId)
-                screen.Cycle(tile, cell);
+                screen.ChooseVariant(tile, cell, (RectTransform)transform);
         }
 
         public void OnBeginDrag(PointerEventData eventData)

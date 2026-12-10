@@ -14,13 +14,17 @@ namespace KotobaLink
     public sealed class BoardScreen : KotobaScreen
     {
         private const float CellSize = 64;
-        private const float RackSize = 66;
-        private static readonly Color Cream = new(1, .94f, .79f);
+        private const float RackSize = 62;
+        private const float RackTile = 56;
+        private const int RackColumns = 14;
+        private const float TileSize = 59;
         private static readonly Vector2 TopLeft = new(0, 1);
-        private static readonly Vector2 Left = new(0, .5f);
+        private static readonly Color HintGlow = new(1, .84f, .28f);
+        private static readonly Color BotGlow = new(.55f, .86f, 1f);
         private readonly Dictionary<int, TileView> tiles = new();
         private readonly HashSet<int> hinted = new();
         private readonly HashSet<int> hintBoardIds = new();
+        private readonly HashSet<int> botFresh = new();
         private readonly List<Button> controls = new();
         private readonly CancellationTokenSource lifetime = new();
         private Match match;
@@ -30,20 +34,26 @@ namespace KotobaLink
         private RectTransform boardContent;
         private RectTransform rackViewport;
         private RectTransform rackContent;
-        private ScrollRect boardScroll;
         private ScrollRect rackScroll;
         private Text status;
-        private Text counters;
-        private Button hintDetails;
+        private Text playerCount;
+        private Text botCount;
+        private Text deckCount;
+        private Text hintCaption;
+        private Button undo;
+        private Image dropMark;
+        private int rackColumns = RackColumns;
         private string[] hintWords;
         private string[] highlightedWords;
         private bool busy;
+        private bool recorded;
         private int activePointer;
         private int activeTile;
         private TileView ghost;
         private CanvasGroup dragSource;
         private Coroutine tooltipRoutine;
         private RectTransform tooltip;
+        private RectTransform variantPicker;
         public TileView TilePrefab;
 
         protected override void Awake()
@@ -52,66 +62,159 @@ namespace KotobaLink
             dictionary = new WordDictionary(Media.Dictionary.text);
             brain = new BotBrain(dictionary);
             match = new Match(dictionary, UnityEngine.Random.Range(0, int.MaxValue));
-            Background("BG_PNG");
-            ArtButton(Box(Safe, "Main menu", new Vector2(.885f, .84f), new Vector2(.976f, .97f)), "BackBtn",
-                () => SceneManager.LoadScene("MainMenu"));
-            counters = Label(Box(Safe, "Counts", new Vector2(.18f, .89f), new Vector2(.82f, .96f)), "", 26, Cream);
-            status = Label(Box(Safe, "Turn status", new Vector2(.18f, .78f), new Vector2(.82f, .88f)), "내 차례", 29, Cream);
+            Background("BoardCloth");
+            // Decorations sit in the screen corners at a fixed size, clear of the buttons on every aspect ratio.
+            Corner("ClothCornerTL", Vector2.up, new Vector2(-24, 0), new Vector2(322, 306));
+            Corner("ClothCornerTR", Vector2.one, new Vector2(25, 0), new Vector2(275, 216));
+            Corner("ClothCornerBL", Vector2.zero, Vector2.zero, new Vector2(297, 262));
+            Corner("ClothCornerBR", Vector2.right, Vector2.zero, new Vector2(433, 336));
+            CreateHeader();
             CreateBoard();
             CreateRack();
-            Register("Draw tile", "TileBtn", new Vector2(.025f, .055f), new Vector2(.135f, .26f), () => EndTurn(true));
-            Register("Hint", "HintBtn", new Vector2(.032f, .282f), new Vector2(.165f, .365f), RequestHint);
-            Register("Reset", "ResetBtn", new Vector2(.847f, .07f), new Vector2(.911f, .21f), ResetTurn);
-            Register("Check", "CheckBtn", new Vector2(.92f, .07f), new Vector2(.982f, .21f), () => EndTurn(false));
-            hintDetails = Register("Hint details", "HintBtn", new Vector2(.83f, .33f), new Vector2(.978f, .42f),
-                () => ShowHint(hintWords));
-            hintDetails.gameObject.SetActive(false);
+            Register("Draw tile", "타일 뽑기", Vector2.zero, new Vector2(136, 119), new Vector2(312, 200), () => EndTurn(true));
+            hintCaption = Register("Hint", "힌트", Vector2.zero, new Vector2(136, 32), new Vector2(312, 113), RequestHint)
+                .GetComponentInChildren<Text>();
+            Register("Check", "검사", Vector2.right, new Vector2(-312, 119), new Vector2(-136, 200), () => EndTurn(false),
+                primary: true, fontSize: 30);
+            Register("Reset", "되돌리기", Vector2.right, new Vector2(-312, 32), new Vector2(-136, 113), ResetTurn);
             Render();
         }
 
-        private Button Register(string name, string art, Vector2 min, Vector2 max, Action action)
+        private void Corner(string art, Vector2 corner, Vector2 position, Vector2 size)
         {
-            var button = ArtButton(Box(Safe, name, min, max), art, action);
+            var rect = Fixed(Root, art, corner, corner, position, size);
+            Image(rect, Media.Sprite(art));
+            // Above the background, below the safe area that holds every control.
+            rect.SetSiblingIndex(Safe.GetSiblingIndex());
+        }
+
+        protected override void Update()
+        {
+            base.Update();
+            // Viewport sizes are only final after the canvas has scaled, so keep them up to date here.
+            // No scrolling: rows fill the felt's height (bigger tiles on tall screens), and the board shrinks
+            // whenever needed so every used column plus two empty ones stays visible.
+            var scale = Mathf.Clamp(boardViewport.rect.height / (Match.Rows * CellSize), .5f, 1.6f);
+            var used = match.Board.Count == 0 ? 0 : match.Board.Keys.Max(cell => cell.Column) + 1;
+            var needed = Mathf.Min(Match.Columns, used + 2);
+            scale = Mathf.Min(scale, boardViewport.rect.width / (needed * CellSize));
+            if (!ghost && match.Hand.Count > 0 && RackColumnsFor(match.Hand.Count) != rackColumns)
+                Render();
+            if (scale > 0 && !Mathf.Approximately(boardContent.localScale.x, scale))
+                boardContent.localScale = new Vector3(scale, scale, 1);
+        }
+
+        private void CreateHeader()
+        {
+            Control(Pin(Safe, "Main menu", Vector2.up, Vector2.up, new Vector2(136, -110), new Vector2(240, -50)), "‹ 메뉴",
+                () => SceneManager.LoadScene("MainMenu"), fontSize: 19);
+            Control(Pin(Safe, "Settings", Vector2.up, Vector2.up, new Vector2(250, -110), new Vector2(354, -50)), "설정",
+                Settings, fontSize: 19);
+            var title = DisplayLabel(Pin(Safe, "Game title", Vector2.up, Vector2.up, new Vector2(368, -114), new Vector2(590, -50)),
+                "Kotoba Link", 37, Ivory, TextAnchor.MiddleLeft);
+            title.resizeTextForBestFit = true;
+            title.resizeTextMinSize = 24;
+            title.resizeTextMaxSize = 37;
+
+            var counts = Pin(Safe, "Tile counts", Vector2.one, Vector2.one, new Vector2(-581, -128), new Vector2(-152, -42));
+            Skin(counts, "UiPill", 2.4f);
+            playerCount = Stat(counts, "내 타일", .035f, .333f, true);
+            botCount = Stat(counts, "상대 타일", .338f, .663f, true);
+            deckCount = Stat(counts, "남은 타일", .668f, .966f, false);
+
+            // Stretches between the title and the counts, so wide phones get a wider status line.
+            var statusArea = Pin(Safe, "Status area", Vector2.up, Vector2.one, new Vector2(594, -128), new Vector2(-608, -42));
+            Skin(statusArea, "UiPill", 2.4f);
+            var mark = Fixed(statusArea, "Turn accent", new Vector2(.5f, .2f), new Vector2(.5f, .5f),
+                Vector2.zero, new Vector2(34, 2));
+            Image(mark).color = Gold;
+            status = Label(Box(statusArea, "Turn status", new Vector2(.06f, .26f), new Vector2(.94f, .94f)), "내 차례", 25, Ivory);
+            status.resizeTextForBestFit = true;
+            status.resizeTextMinSize = 17;
+            status.resizeTextMaxSize = 25;
+        }
+
+        private Text Stat(RectTransform parent, string caption, float left, float right, bool separator)
+        {
+            var card = Box(parent, caption, new Vector2(left, .16f), new Vector2(right, .87f));
+            if (separator)
+            {
+                var line = Box(card, "Divider", new Vector2(1, .13f), new Vector2(1, .87f));
+                line.sizeDelta = new Vector2(1, 0);
+                Image(line).color = new Color(.86f, .67f, .44f, .32f);
+            }
+            // Overflow so a line taller than its small box never disappears (the serif font's line is tall).
+            Label(Box(card, "Label", new Vector2(0, .56f), Vector2.one), caption, 16, Ivory)
+                .verticalOverflow = VerticalWrapMode.Overflow;
+            var value = DisplayLabel(Box(card, "Value", Vector2.zero, new Vector2(1, .60f)),
+                "", 29, Gold, TextAnchor.MiddleCenter);
+            value.verticalOverflow = VerticalWrapMode.Overflow;
+            return value;
+        }
+
+        private Button Register(string name, string caption, Vector2 anchor, Vector2 min, Vector2 max, Action action,
+            bool primary = false, int fontSize = 25)
+        {
+            var button = Control(Pin(Safe, name, anchor, anchor, min, max), caption, action, primary, fontSize);
             controls.Add(button);
             return button;
         }
 
         private void CreateBoard()
         {
-            var area = Box(Safe, "Board", new Vector2(.17f, .284f), new Vector2(.83f, .766f));
-            Image(area).color = new Color(.05f, .1f, .12f, .69f);
-            boardViewport = Box(area, "Cells viewport", new Vector2(0, .065f), Vector2.one);
+            // Fills the space between the header and the rack: wide screens show more columns, tall ones bigger tiles.
+            var area = Pin(Safe, "Board", Vector2.zero, Vector2.one, new Vector2(152, 222), new Vector2(-152, -156));
+            Skin(area, "UiBoard", 1f);
+            // Inside the felt, leaving room for the scrollbar and buttons along the bottom.
+            boardViewport = Box(area, "Cells viewport", Vector2.zero, Vector2.one);
+            boardViewport.offsetMin = new Vector2(50, 70);
+            boardViewport.offsetMax = new Vector2(-50, -46);
             boardViewport.gameObject.AddComponent<RectMask2D>();
-            boardContent = Fixed(boardViewport, "Tiles and cells", TopLeft, TopLeft, Vector2.zero,
+            boardContent = Fixed(boardViewport, "Tiles", TopLeft, TopLeft, Vector2.zero,
                 new Vector2(Match.Columns * CellSize, Match.Rows * CellSize));
-            for (var row = 0; row < Match.Rows; row++)
-                for (var column = 0; column < Match.Columns; column++)
-                {
-                    var cell = Fixed(boardContent, "Empty slot", TopLeft, TopLeft, CellPoint(new Match.Cell(row, column)),
-                        new Vector2(CellSize - 2, CellSize - 2));
-                    Image(cell, raycast: true).color = new Color(.65f, .8f, .83f, (row + column) % 2 == 0 ? .11f : .055f);
-                }
-            boardScroll = Scroll(area, boardViewport, boardContent);
-            var track = Box(area, "Board scrollbar", Vector2.zero, new Vector2(1, .06f));
-            Image(track, raycast: true).color = new Color(.06f, .09f, .10f, .9f);
-            var handleArea = Box(track, "Handle area", Vector2.zero, Vector2.one);
-            var handle = Image(Box(handleArea, "Handle", Vector2.zero, Vector2.one), raycast: true);
-            handle.color = new Color(.68f, .51f, .30f);
-            var scrollbar = track.gameObject.AddComponent<Scrollbar>();
-            scrollbar.targetGraphic = handle;
-            scrollbar.handleRect = handle.rectTransform;
-            boardScroll.horizontalScrollbar = scrollbar;
+            dropMark = Image(Fixed(boardContent, "Drop mark", TopLeft, TopLeft, Vector2.zero,
+                new Vector2(CellSize - 4, CellSize - 4)));
+            dropMark.color = new Color(1, .89f, .59f, .2f);
+            var outline = dropMark.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(1, .89f, .59f, .75f);
+            outline.effectDistance = new Vector2(2, -2);
+            dropMark.gameObject.SetActive(false);
+            undo = Control(Pin(area, "Undo", Vector2.right, Vector2.right, new Vector2(-369, 9), new Vector2(-214, 61)), "한 수 취소",
+                UndoMove, fontSize: 19);
+            controls.Add(undo);
+            controls.Add(Control(Pin(area, "Sort hand", Vector2.right, Vector2.right, new Vector2(-201, 9), new Vector2(-45, 61)), "정렬",
+                SortHand, fontSize: 19));
         }
 
+        // Two-row wooden rack: one board, a rounded lip under each row. The art is 186 high and slices sideways,
+        // so the rack keeps its height and simply gets longer (more tiles per row) on wide screens.
         private void CreateRack()
         {
-            var rack = Box(Safe, "Hand rack", new Vector2(.163f, .05f), new Vector2(.833f, .238f));
-            Image(rack, Media.Sprite("TileBoard"), true);
-            rackViewport = Box(rack, "Rack viewport", new Vector2(.035f, .18f), new Vector2(.965f, .9f));
+            var rack = Pin(Safe, "Hand rack", Vector2.zero, Vector2.right, new Vector2(320, 22), new Vector2(-320, 208));
+            RackLayer(rack, "Board", "RackBoard");
+            rackViewport = Pin(rack, "Rack viewport", Vector2.zero, Vector2.one, new Vector2(46, 28), new Vector2(-46, -6));
             rackViewport.gameObject.AddComponent<RectMask2D>();
-            rackContent = Fixed(rackViewport, "Rack tiles", Left, Left, Vector2.zero, new Vector2(RackSize * Match.StartingHand, 64));
+            Image(rackViewport, raycast: true).color = Color.clear;
+            rackContent = Fixed(rackViewport, "Rack tiles", TopLeft, TopLeft, Vector2.zero, new Vector2(RackSize * RackColumns, 152));
             rackScroll = Scroll(rack, rackViewport, rackContent);
+            rackScroll.scrollSensitivity = 30;
+            // Lips go over both rows: each covers only the foot of the row above it.
+            RackLayer(rack, "Back lip", "RackBackLip");
+            RackLayer(rack, "Front lip", "RackFrontLip");
         }
+
+        private void RackLayer(RectTransform rack, string name, string art) =>
+            Skin(Box(rack, name, Vector2.zero, Vector2.one), art, 1f);
+
+        // Tiles per row: as many as fit the rack's width, never fewer than half the hand (two rows).
+        private int RackColumnsFor(int count)
+        {
+            var fit = Mathf.Max(RackColumns, Mathf.FloorToInt(rackViewport.rect.width / RackSize));
+            return Mathf.Max(fit, (count + 1) / 2);
+        }
+
+        private static Vector2 RackPoint(int index, int columns) =>
+            new(index % columns * RackSize + (RackSize - RackTile) / 2, -11 - index / columns * 82);
 
         private static ScrollRect Scroll(RectTransform area, RectTransform viewport, RectTransform content)
         {
@@ -127,7 +230,6 @@ namespace KotobaLink
 
         private void Render(Dictionary<int, Match.Cell> beforeBot = null, HashSet<int> newTiles = null)
         {
-            var boardScrollPosition = boardScroll.horizontalNormalizedPosition;
             var rackScrollPosition = rackScroll.horizontalNormalizedPosition;
             foreach (var tile in tiles.Values)
             {
@@ -135,10 +237,11 @@ namespace KotobaLink
                 Destroy(tile.gameObject);
             }
             tiles.Clear();
-            rackContent.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal,
-                Mathf.Max(rackViewport.rect.width, RackSize * match.Hand.Count));
+            // Fill the first row, then the second; past two full rows both grow and the rack scrolls sideways.
+            rackColumns = RackColumnsFor(match.Hand.Count);
+            rackContent.sizeDelta = new Vector2(RackSize * rackColumns, 152);
             for (var i = 0; i < match.Hand.Count; i++)
-                AddTile(match.Hand[i], null, rackContent, Left, new Vector2(i * RackSize + 2, 0));
+                AddTile(match.Hand[i], null, rackContent, TopLeft, RackPoint(i, rackColumns), RackTile);
             foreach (var pair in match.Board)
             {
                 var view = AddTile(pair.Value, pair.Key, boardContent, TopLeft, CellPoint(pair.Key));
@@ -147,21 +250,26 @@ namespace KotobaLink
                 else if (newTiles != null && newTiles.Contains(pair.Value.Id))
                     StartCoroutine(Animate((RectTransform)view.transform, CellPoint(pair.Key) + Vector2.up * 70, CellPoint(pair.Key)));
             }
-            boardScroll.horizontalNormalizedPosition = boardScrollPosition;
             rackScroll.horizontalNormalizedPosition = rackScrollPosition;
-            counters.text = $"내 타일 {match.Hand.Count}     ·     상대 {match.BotHand.Count}     ·     남은 타일 {match.DeckCount}";
+            playerCount.text = match.Hand.Count.ToString();
+            botCount.text = match.BotHand.Count.ToString();
+            deckCount.text = match.DeckCount.ToString();
             foreach (var button in controls)
                 button.interactable = match.CanEdit && !busy;
+            undo.interactable = match.CanUndo && !busy;
         }
 
-        private TileView AddTile(Match.Tile tile, Match.Cell? cell, RectTransform parent, Vector2 anchor, Vector2 position)
+        private TileView AddTile(Match.Tile tile, Match.Cell? cell, RectTransform parent, Vector2 anchor, Vector2 position,
+            float size = TileSize)
         {
             var view = Instantiate(TilePrefab, parent, false);
             var rect = (RectTransform)view.transform;
             rect.anchorMin = rect.anchorMax = rect.pivot = anchor;
             rect.anchoredPosition = position;
-            rect.sizeDelta = new Vector2(61, 61);
-            view.Bind(this, tile, cell, hinted.Contains(tile.Id) || hintBoardIds.Contains(tile.Id));
+            rect.sizeDelta = new Vector2(size, size);
+            Color? glow = hinted.Contains(tile.Id) || hintBoardIds.Contains(tile.Id) ? HintGlow
+                : botFresh.Contains(tile.Id) ? BotGlow : null;
+            view.Bind(this, tile, cell, glow);
             tiles.Add(tile.Id, view);
             return view;
         }
@@ -184,12 +292,13 @@ namespace KotobaLink
             if (!match.CanEdit || busy || ghost)
                 return;
             HideTooltip();
+            CloseVariants();
             activePointer = data.pointerId;
             activeTile = tile.Id;
             dragSource = tiles[tile.Id].GetComponent<CanvasGroup>();
             dragSource.alpha = .4f;
             ghost = Instantiate(TilePrefab, Root, false);
-            ghost.Bind(this, tile, null, false);
+            ghost.Bind(this, tile, null, null);
             var rect = (RectTransform)ghost.transform;
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
             rect.sizeDelta = new Vector2(67, 67);
@@ -201,7 +310,24 @@ namespace KotobaLink
         {
             if (ghost && tile.Id == activeTile && data.pointerId == activePointer &&
                 RectTransformUtility.ScreenPointToLocalPointInRectangle(Root, data.position, data.pressEventCamera, out var point))
+            {
                 ((RectTransform)ghost.transform).anchoredPosition = point;
+                // Light up only the empty cell the tile would land on.
+                var show = BoardCellAt(data, out var cell) && !match.Board.ContainsKey(cell);
+                dropMark.gameObject.SetActive(show);
+                if (show)
+                    dropMark.rectTransform.anchoredPosition = CellPoint(cell) + new Vector2(1, -1);
+            }
+        }
+
+        private bool BoardCellAt(PointerEventData data, out Match.Cell cell)
+        {
+            cell = default;
+            if (!RectTransformUtility.RectangleContainsScreenPoint(boardViewport, data.position, data.pressEventCamera) ||
+                !RectTransformUtility.ScreenPointToLocalPointInRectangle(boardContent, data.position, data.pressEventCamera, out var point))
+                return false;
+            cell = new Match.Cell(Mathf.FloorToInt(-point.y / CellSize), Mathf.FloorToInt(point.x / CellSize));
+            return cell.Row >= 0 && cell.Row < Match.Rows && cell.Column >= 0 && cell.Column < Match.Columns;
         }
 
         public void FinishTileDrag(Match.Tile tile, Match.Cell? from, PointerEventData data)
@@ -210,15 +336,19 @@ namespace KotobaLink
                 return;
             Destroy(ghost.gameObject);
             ghost = null;
+            dropMark.gameObject.SetActive(false);
             if (dragSource)
                 dragSource.alpha = 1;
             var moved = false;
-            if (RectTransformUtility.RectangleContainsScreenPoint(boardViewport, data.position, data.pressEventCamera) &&
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(boardContent, data.position, data.pressEventCamera, out var board))
-                moved = match.Move(tile.Id, from, new Match.Cell(Mathf.FloorToInt(-board.y / CellSize), Mathf.FloorToInt(board.x / CellSize)), 0);
+            if (BoardCellAt(data, out var target))
+                moved = match.Move(tile.Id, from, target, 0);
             else if (RectTransformUtility.RectangleContainsScreenPoint(rackViewport, data.position, data.pressEventCamera) &&
                 RectTransformUtility.ScreenPointToLocalPointInRectangle(rackContent, data.position, data.pressEventCamera, out var rack))
-                moved = match.Move(tile.Id, from, null, Mathf.RoundToInt(rack.x / RackSize));
+            {
+                var row = -rack.y > 88 ? 1 : 0;
+                var column = Mathf.Clamp(Mathf.RoundToInt(rack.x / RackSize), 0, rackColumns);
+                moved = match.Move(tile.Id, from, null, row * rackColumns + column);
+            }
             if (moved)
             {
                 ClearHint();
@@ -227,14 +357,63 @@ namespace KotobaLink
             }
         }
 
-        public void Cycle(Match.Tile tile, Match.Cell? cell)
+        // Tapping a tile opens a small picker of its forms instead of changing it straight away.
+        public void ChooseVariant(Match.Tile tile, Match.Cell? cell, RectTransform source)
         {
-            if (!match.CanEdit || busy || ghost)
+            CloseVariants();
+            var variants = Kana.Variants(tile.Letter);
+            if (!match.CanEdit || busy || ghost || variants.Length < 2)
                 return;
-            ClearHint();
-            match.Cycle(tile.Id, cell);
+            HideTooltip();
             Sound(Media.Tile);
-            Render();
+            variantPicker = Box(Root, "Variant picker", Vector2.zero, Vector2.one);
+            // Tapping anywhere outside the bar closes it.
+            Image(variantPicker, raycast: true).color = new Color(0, 0, 0, .25f);
+            variantPicker.gameObject.AddComponent<Button>().onClick.AddListener(CloseVariants);
+
+            const float size = 66, gap = 8, pad = 12;
+            var width = variants.Length * size + (variants.Length - 1) * gap + pad * 2;
+            var center = new Vector2(.5f, .5f);
+            var bar = Fixed(variantPicker, "Bar", center, new Vector2(.5f, 0), Vector2.zero, new Vector2(width, size + pad * 2));
+            Skin(bar, "UiPill", 1.2f, raycast: true);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(variantPicker,
+                RectTransformUtility.WorldToScreenPoint(null, source.TransformPoint(source.rect.center)), null, out var point);
+            var half = variantPicker.rect.size / 2;
+            point.x = Mathf.Clamp(point.x, -half.x + width / 2 + 10, half.x - width / 2 - 10);
+            point.y = Mathf.Min(point.y + source.rect.height * .5f + 10, half.y - size - pad * 2 - 10);
+            bar.anchoredPosition = point;
+            for (var i = 0; i < variants.Length; i++)
+            {
+                var letter = variants[i];
+                var option = Fixed(bar, letter.ToString(), new Vector2(0, .5f), new Vector2(0, .5f),
+                    new Vector2(pad + i * (size + gap), 0), new Vector2(size, size));
+                var face = Image(option, Media.Sprite("UiTile"), true);
+                if (letter == tile.Letter)
+                    face.color = HintGlow;
+                var label = Label(Box(option, "Kana", new Vector2(.06f, .17f), new Vector2(.94f, .95f)),
+                    letter.ToString(), 38, new Color(.157f, .102f, .063f));
+                label.fontStyle = FontStyle.Bold;
+                label.verticalOverflow = VerticalWrapMode.Overflow;
+                var button = option.gameObject.AddComponent<Button>();
+                button.targetGraphic = face;
+                button.onClick.AddListener(() =>
+                {
+                    CloseVariants();
+                    if (!match.SetLetter(tile.Id, cell, letter))
+                        return;
+                    ClearHint();
+                    Sound(Media.Move);
+                    Render();
+                });
+                option.gameObject.AddComponent<ButtonFeel>();
+            }
+        }
+
+        private void CloseVariants()
+        {
+            if (variantPicker)
+                Destroy(variantPicker.gameObject);
+            variantPicker = null;
         }
 
         public void Inspect(Match.Cell? cell)
@@ -242,18 +421,26 @@ namespace KotobaLink
             if (!cell.HasValue || ghost)
                 return;
             var meaning = match.MeaningAt(cell.Value);
-            if (meaning == null)
-                return;
-            HideTooltip();
-            tooltip = Box(Safe, "Word tooltip", new Vector2(.25f, .785f), new Vector2(.75f, .92f));
-            Image(tooltip).color = new Color(.96f, .89f, .75f);
-            PaperLabel(tooltip, "Meaning", meaning, new Vector2(.04f, .08f), new Vector2(.96f, .92f), 25);
-            tooltipRoutine = StartCoroutine(DismissTooltip());
+            if (meaning != null)
+                ShowTooltip(meaning, 3.5f);
         }
 
-        private IEnumerator DismissTooltip()
+        private void ShowTooltip(string text, float seconds)
         {
-            yield return new WaitForSecondsRealtime(3.5f);
+            HideTooltip();
+            var top = new Vector2(.5f, 1);
+            tooltip = Pin(Safe, "Word tooltip", top, top, new Vector2(-422, -183), new Vector2(422, -39));
+            Frame(tooltip, "WashiPanelV3", 4f);
+            var label = PaperLabel(tooltip, "Meaning", text, new Vector2(.045f, .09f), new Vector2(.955f, .91f), 25);
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = 15;
+            label.resizeTextMaxSize = 25;
+            tooltipRoutine = StartCoroutine(DismissTooltip(seconds));
+        }
+
+        private IEnumerator DismissTooltip(float seconds)
+        {
+            yield return new WaitForSecondsRealtime(seconds);
             tooltipRoutine = null;
             HideTooltip();
         }
@@ -266,6 +453,25 @@ namespace KotobaLink
             if (tooltip)
                 Destroy(tooltip.gameObject);
             tooltip = null;
+        }
+
+        private void UndoMove()
+        {
+            if (busy || ghost || !match.Undo())
+                return;
+            HideTooltip();
+            ClearHint();
+            Sound(Media.Move);
+            Render();
+        }
+
+        private void SortHand()
+        {
+            if (busy || ghost || !match.CanEdit)
+                return;
+            match.SortHand();
+            Sound(Media.Tile);
+            Render();
         }
 
         private void ResetTurn()
@@ -285,7 +491,8 @@ namespace KotobaLink
             highlightedWords = null;
             hinted.Clear();
             hintBoardIds.Clear();
-            hintDetails.gameObject.SetActive(false);
+            botFresh.Clear();
+            hintCaption.text = "힌트";
         }
 
         private async void RequestHint()
@@ -309,13 +516,13 @@ namespace KotobaLink
             var hand = match.Hand.ToArray();
             try
             {
-                hintWords = await Search(hand, board);
+                hintWords = await Search(hand, board, 3, false);
                 if (!this)
                     return;
                 if (hintWords != null)
                 {
                     MarkHint(board, hand, hintWords);
-                    hintDetails.gameObject.SetActive(true);
+                    hintCaption.text = "단어 보기";
                 }
                 status.text = hintWords != null ? "빛나는 타일로 단어를 만들 수 있습니다." : "지금 찾을 수 있는 힌트가 없습니다.";
             }
@@ -367,33 +574,44 @@ namespace KotobaLink
             highlightedWords = changed.ToArray();
         }
 
+        private string Describe(string word)
+        {
+            var meaning = dictionary.Explain(word);
+            return meaning == word ? word : word + "  ·  " + meaning;
+        }
+
         private void ShowHint(string[] words)
         {
             if (words == null)
                 return;
             var panel = Panel("Hint");
             PaperLabel(panel, "Title", "힌트", new Vector2(.18f, .72f), new Vector2(.82f, .9f), 48);
-            PaperLabel(panel, "Suggested words", string.Join("\n", (highlightedWords ?? words).Select(word =>
-                {
-                    var meaning = dictionary.Explain(word);
-                    return meaning == word ? word : word + "  ·  " + meaning;
-                })),
-                new Vector2(.17f, .19f), new Vector2(.83f, .72f), 27);
+            var suggestions = PaperLabel(panel, "Suggested words",
+                string.Join("\n", (highlightedWords ?? words).Select(Describe)),
+                new Vector2(.13f, .19f), new Vector2(.87f, .72f), 27);
+            suggestions.resizeTextForBestFit = true;
+            suggestions.resizeTextMinSize = 17;
+            suggestions.resizeTextMaxSize = 27;
             CloseButton(panel);
         }
 
-        private Task<string[]> Search(IEnumerable<Match.Tile> hand, IReadOnlyList<Match.WordRun> board)
+        private Task<string[]> Search(IEnumerable<Match.Tile> hand, IReadOnlyList<Match.WordRun> board,
+            int maxTiles, bool preferMore)
         {
             var letters = hand.Select(tile => tile.Letter).ToArray();
             var words = board.Select(run => run.Word).ToArray();
             var token = lifetime.Token;
-            return Task.Run(() => brain.CalculateBestMove(letters, words, token), token);
+            return Task.Run(() => brain.CalculateBestMove(letters, words, maxTiles, preferMore, token), token);
         }
+
+        private void Collect(IEnumerable<string> words) =>
+            WordBook.Add(words.Select(word => (word, dictionary.Explain(word))));
 
         private async void EndTurn(bool draw)
         {
             if (busy || !match.CanEdit || ghost)
                 return;
+            var previousDeckCount = match.DeckCount;
             var error = match.EndPlayerTurn(draw);
             if (error != null)
             {
@@ -402,21 +620,30 @@ namespace KotobaLink
             }
             HideTooltip();
             ClearHint();
+            Collect(match.LastPlayerWords);
             Render();
             if (match.Result != null)
             {
                 Result();
                 return;
             }
-            if (draw)
+            if (match.DeckCount < previousDeckCount)
                 Sound(Media.Tile);
             status.text = "상대 차례";
             var previous = match.Board.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
             var newTiles = match.BotHand.Select(tile => tile.Id).ToHashSet();
             string[] move = null;
+            // 쉬움: the bot skips some turns and draws instead. 어려움: it plays as many tiles as it can.
+            var (maxTiles, preferMore, skip) = Difficulty switch
+            {
+                0 => (3, false, .4f),
+                2 => (5, true, 0f),
+                _ => (3, false, 0f)
+            };
             try
             {
-                move = await Search(match.BotHand, match.Words());
+                if (UnityEngine.Random.value >= skip)
+                    move = await Search(match.BotHand, match.Words(), maxTiles, preferMore);
                 if (!this)
                     return;
             }
@@ -433,10 +660,28 @@ namespace KotobaLink
             var played = match.EndBotTurn(move);
             status.text = played ? "상대가 단어를 만들었습니다. 내 차례" : "상대가 차례를 넘겼습니다. 내 차례";
             if (played)
+            {
                 Sound(Media.Move);
+                var pending = match.LastBotWords.ToList();
+                foreach (var run in match.Words())
+                    if (pending.Remove(run.Word))
+                        botFresh.UnionWith(run.Tiles.Select(tile => tile.Id));
+                Collect(match.LastBotWords);
+            }
+            ShowTurnWords();
             Render(previous, newTiles);
             if (match.Result != null)
                 StartCoroutine(FinishAfterMoves());
+        }
+
+        // Show what both sides made this turn, with meanings, so every word is a small lesson.
+        private void ShowTurnWords()
+        {
+            var lines = match.LastPlayerWords.Select(word => "나  " + Describe(word))
+                .Concat(match.LastBotWords.Select(word => "상대  " + Describe(word)))
+                .ToList();
+            if (lines.Count > 0)
+                ShowTooltip(string.Join("\n", lines), 5f);
         }
 
         private IEnumerator FinishAfterMoves()
@@ -447,11 +692,37 @@ namespace KotobaLink
 
         private void Result()
         {
+            var (title, key) = match.Result switch
+            {
+                "Player Win" => ("승리!", "wins"),
+                "AI Win" => ("패배", "losses"),
+                _ => ("무승부", "draws")
+            };
+            if (!recorded)
+            {
+                recorded = true;
+                PlayerPrefs.SetInt(key, PlayerPrefs.GetInt(key) + 1);
+                PlayerPrefs.Save();
+            }
+
             var panel = Panel("Result");
-            PaperLabel(panel, "Result title", match.Result, new Vector2(.18f, .42f), new Vector2(.82f, .83f), 64);
-            ArtButton(Box(panel, "Restart", new Vector2(.19f, .23f), new Vector2(.48f, .37f)), "restartBtn",
-                () => SceneManager.LoadScene("Game"));
-            ArtButton(Box(panel, "Main menu", new Vector2(.52f, .23f), new Vector2(.81f, .37f)), "MainMenuBtn",
+            PaperLabel(panel, "Result title", title, new Vector2(.18f, .77f), new Vector2(.82f, .94f), 60);
+            var stats = PaperLabel(panel, "Stats", string.Join("\n",
+                    $"난이도 {DifficultyNames[Difficulty]}  ·  진행한 차례 {match.Turns}",
+                    $"남은 타일  나 {match.Hand.Count}  /  상대 {match.BotHand.Count}",
+                    $"만든 단어  나 {match.PlayerWordCount}개  /  상대 {match.BotWordCount}개",
+                    $"가장 긴 단어  {(match.LongestWord.Length > 0 ? Describe(match.LongestWord) : "-")}",
+                    $"통산 전적  {PlayerPrefs.GetInt("wins")}승 {PlayerPrefs.GetInt("losses")}패 {PlayerPrefs.GetInt("draws")}무"),
+                new Vector2(.12f, .37f), new Vector2(.88f, .74f), 26);
+            stats.resizeTextForBestFit = true;
+            stats.resizeTextMinSize = 16;
+            stats.resizeTextMaxSize = 26;
+            stats.lineSpacing = 1.2f;
+            Control(Box(panel, "Restart", new Vector2(.12f, .2f), new Vector2(.38f, .32f)), "다시 하기",
+                () => SceneManager.LoadScene("Game"), primary: true);
+            Control(Box(panel, "Word book", new Vector2(.40f, .2f), new Vector2(.60f, .32f)), "단어장",
+                WordBookPanel);
+            Control(Box(panel, "Main menu", new Vector2(.62f, .2f), new Vector2(.88f, .32f)), "메인 메뉴",
                 () => SceneManager.LoadScene("MainMenu"));
         }
 

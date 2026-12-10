@@ -58,10 +58,16 @@ namespace KotobaLink
             .SelectMany(group => group.Select(letter => (letter, group)))
             .ToDictionary(pair => pair.letter, pair => pair.group);
 
+        // あいう order: a letter's group, then its small or voiced form inside the group.
+        private static readonly Dictionary<char, int> OrderByLetter = Groups
+            .SelectMany((group, groupIndex) => group.Select((letter, index) => (letter, order: groupIndex * 4 + index)))
+            .ToDictionary(pair => pair.letter, pair => pair.order);
+
         public static IEnumerable<char> BaseLetters => Groups.Select(group => group[0]);
+        public static int Order(char letter) => OrderByLetter.TryGetValue(letter, out var order) ? order : int.MaxValue;
         public static char Base(char letter) => ByLetter.TryGetValue(letter, out var group) ? group[0] : letter;
-        public static char Next(char letter) =>
-            ByLetter.TryGetValue(letter, out var group) ? group[(group.IndexOf(letter) + 1) % group.Length] : letter;
+        /// <summary>Every form a tile can show: the plain letter, then its voiced and small forms.</summary>
+        public static string Variants(char letter) => ByLetter.TryGetValue(letter, out var group) ? group : letter.ToString();
     }
 
     public sealed class Match
@@ -100,6 +106,7 @@ namespace KotobaLink
         private readonly List<char> deck;
         private List<Tile> savedHand;
         private Dictionary<Cell, Tile> savedBoard = new();
+        private readonly Stack<(List<Tile> hand, Dictionary<Cell, Tile> board)> history = new();
         private int nextId;
         private int emptyPasses;
 
@@ -110,6 +117,14 @@ namespace KotobaLink
         public bool WaitingForBot { get; private set; }
         public string Result { get; private set; }
         public bool CanEdit => !WaitingForBot && Result == null;
+        public bool CanUndo => CanEdit && history.Count > 0;
+
+        public int Turns { get; private set; }
+        public int PlayerWordCount { get; private set; }
+        public int BotWordCount { get; private set; }
+        public string LongestWord { get; private set; } = "";
+        public IReadOnlyList<string> LastPlayerWords { get; private set; } = Array.Empty<string>();
+        public IReadOnlyList<string> LastBotWords { get; private set; } = Array.Empty<string>();
 
         public Match(WordDictionary dictionary, int seed)
         {
@@ -173,6 +188,18 @@ namespace KotobaLink
 
         public bool Move(int tileId, Cell? from, Cell? to, int rackPosition)
         {
+            var snapshot = Snapshot();
+            if (!TryMove(tileId, from, to, rackPosition))
+                return false;
+            history.Push(snapshot);
+            return true;
+        }
+
+        private (List<Tile> hand, Dictionary<Cell, Tile> board) Snapshot() =>
+            (new List<Tile>(Hand), new Dictionary<Cell, Tile>(Board));
+
+        private bool TryMove(int tileId, Cell? from, Cell? to, int rackPosition)
+        {
             if (!CanEdit || from.HasValue && Nullable.Equals(from, to))
                 return false;
 
@@ -224,19 +251,48 @@ namespace KotobaLink
             return true;
         }
 
-        public void Cycle(int tileId, Cell? cell)
+        /// <summary>Shows one of the tile's own variants (e.g. は → ぱ). Returns false if nothing changed.</summary>
+        public bool SetLetter(int tileId, Cell? cell, char letter)
+        {
+            if (!CanEdit)
+                return false;
+            var snapshot = Snapshot();
+            if (cell is Cell position)
+            {
+                if (!Board.TryGetValue(position, out var tile) || tile.Id != tileId || tile.Letter == letter ||
+                    Kana.Base(tile.Letter) != Kana.Base(letter))
+                    return false;
+                history.Push(snapshot);
+                Board[position] = tile.WithLetter(letter);
+                return true;
+            }
+            var index = Hand.FindIndex(tile => tile.Id == tileId);
+            if (index < 0 || Hand[index].Letter == letter || Kana.Base(Hand[index].Letter) != Kana.Base(letter))
+                return false;
+            history.Push(snapshot);
+            Hand[index] = Hand[index].WithLetter(letter);
+            return true;
+        }
+
+        public bool Undo()
+        {
+            if (!CanUndo)
+                return false;
+            (Hand, Board) = history.Pop();
+            return true;
+        }
+
+        public void SortHand()
         {
             if (!CanEdit)
                 return;
-            if (cell is Cell position)
-            {
-                if (Board.TryGetValue(position, out var tile) && tile.Id == tileId)
-                    Board[position] = tile.WithLetter(Kana.Next(tile.Letter));
+            var sorted = Hand.OrderBy(tile => Kana.Order(tile.Letter)).ToList();
+            if (sorted.Select(tile => tile.Id).SequenceEqual(Hand.Select(tile => tile.Id)))
                 return;
-            }
-            var index = Hand.FindIndex(tile => tile.Id == tileId);
-            if (index >= 0)
-                Hand[index] = Hand[index].WithLetter(Kana.Next(Hand[index].Letter));
+            history.Push(Snapshot());
+            Hand = sorted;
+            // Keep the order after 되돌리기 as well.
+            savedHand = savedHand.OrderBy(tile => Kana.Order(tile.Letter)).ToList();
         }
 
         public void Reset()
@@ -245,6 +301,7 @@ namespace KotobaLink
                 return;
             Hand = new List<Tile>(savedHand);
             Board = new Dictionary<Cell, Tile>(savedBoard);
+            history.Clear();
         }
 
         private bool BoardChanged => Board.Count != savedBoard.Count ||
@@ -255,26 +312,45 @@ namespace KotobaLink
         {
             savedHand = new List<Tile>(Hand);
             savedBoard = new Dictionary<Cell, Tile>(Board);
+            history.Clear();
+        }
+
+        // Words in after that were not on the board before, counting repeats.
+        private static string[] NewWords(IEnumerable<WordRun> before, IEnumerable<WordRun> after)
+        {
+            var old = before.Select(run => run.Word).ToList();
+            return after.Select(run => run.Word).Where(word => !old.Remove(word)).ToArray();
         }
 
         public string EndPlayerTurn(bool draw)
         {
             if (!CanEdit)
                 return null;
-            var invalid = Words().FirstOrDefault(word => !dictionary.Contains(word.Word));
-            if (!draw && invalid != null)
-                return "사전에 없는 단어 · " + invalid.Word;
-            if (draw && (invalid != null || !BoardChanged))
+            if (draw)
             {
-                Reset();
+                if (BoardChanged)
+                    Reset();
                 if (!Draw(Hand))
                     emptyPasses++;
+                LastPlayerWords = Array.Empty<string>();
             }
-            else if (BoardChanged)
+            else
+            {
+                // Like the bot, a player must play at least one tile from the hand to end a turn.
+                if (!BoardChanged || Hand.Count >= savedHand.Count)
+                    return "거치대의 타일을 하나 이상 배치한 뒤 검사해 주세요.";
+                var invalid = Words().FirstOrDefault(word => !dictionary.Contains(word.Word));
+                if (invalid != null)
+                    return "사전에 없는 단어 · " + invalid.Word;
                 emptyPasses = 0;
-            else if (deck.Count == 0)
-                emptyPasses++;
+                LastPlayerWords = NewWords(ReadWords(savedBoard), Words());
+                PlayerWordCount += LastPlayerWords.Count;
+                foreach (var word in LastPlayerWords)
+                    if (word.Length > LongestWord.Length)
+                        LongestWord = word;
+            }
 
+            Turns++;
             Save();
             if (Hand.Count == 0)
                 Result = "Player Win";
@@ -287,7 +363,10 @@ namespace KotobaLink
         {
             if (!WaitingForBot)
                 return false;
+            var before = Words().ToList();
             var played = words != null && TryApplyBotMove(words);
+            LastBotWords = played ? NewWords(before, Words()) : Array.Empty<string>();
+            BotWordCount += LastBotWords.Count;
             if (played)
                 emptyPasses = 0;
             else if (!Draw(BotHand))
@@ -306,6 +385,7 @@ namespace KotobaLink
         {
             var next = new Dictionary<Cell, Tile>();
             var existing = Words().ToList();
+            var kept = new List<Tile[]>();
             var unmatched = new List<string>();
             foreach (var word in desiredWords)
             {
@@ -316,15 +396,15 @@ namespace KotobaLink
                     continue;
                 }
                 WriteRun(next, existing[same].Start, existing[same].Tiles);
+                kept.Add(existing[same].Tiles);
                 existing.RemoveAt(same);
             }
 
             var boardPool = existing.SelectMany(run => run.Tiles).ToList();
             var botPool = new List<Tile>(BotHand);
+            var added = new List<Tile[]>();
             foreach (var word in unmatched)
             {
-                if (!FindSpace(next, word.Length, out var start))
-                    return false;
                 var tiles = new Tile[word.Length];
                 for (var i = 0; i < word.Length; i++)
                 {
@@ -333,14 +413,74 @@ namespace KotobaLink
                         return false;
                     tiles[i] = tile.WithLetter(letter);
                 }
-                WriteRun(next, start, tiles);
+                added.Add(tiles);
             }
             if (boardPool.Count != 0 || botPool.Count == BotHand.Count)
                 return false;
+
+            foreach (var tiles in added)
+            {
+                if (!FindSpace(next, tiles.Length, out var start))
+                {
+                    // A player can leave enough empty cells in total without leaving a free run.
+                    // Repack all words only when the current layout cannot fit the bot's move.
+                    next.Clear();
+                    if (!TryPackRuns(next, kept.Concat(added)))
+                        return false;
+                    break;
+                }
+                WriteRun(next, start, tiles);
+            }
             Board = next;
             BotHand.Clear();
             BotHand.AddRange(botPool);
             return true;
+        }
+
+        private static bool TryPackRuns(Dictionary<Cell, Tile> board, IEnumerable<Tile[]> words)
+        {
+            var runs = words.OrderByDescending(run => run.Length).ToArray();
+            // Charge each run one separator and let each row have one extra virtual cell.
+            var capacity = Enumerable.Repeat(Columns + 1, Rows).ToArray();
+            if (runs.Any(run => run.Length > Columns) || runs.Sum(run => run.Length + 1) > capacity.Sum())
+                return false;
+            var rowByRun = new int[runs.Length];
+            var failed = new HashSet<string>();
+            if (!AssignRows(runs, 0, capacity, rowByRun, failed))
+                return false;
+
+            var nextColumn = new int[Rows];
+            for (var i = 0; i < runs.Length; i++)
+            {
+                var row = rowByRun[i];
+                WriteRun(board, new Cell(row, nextColumn[row]), runs[i]);
+                nextColumn[row] += runs[i].Length + 1;
+            }
+            return true;
+        }
+
+        private static bool AssignRows(Tile[][] runs, int index, int[] capacity, int[] rowByRun, HashSet<string> failed)
+        {
+            if (index == runs.Length)
+                return true;
+            var key = string.Join(",", capacity.OrderBy(value => value));
+            if (!failed.Add(key))
+                return false;
+
+            var size = runs[index].Length + 1;
+            var tried = new HashSet<int>();
+            // Emptiest row first keeps the rows even, so a repacked board stays narrow.
+            foreach (var row in Enumerable.Range(0, capacity.Length).OrderByDescending(row => capacity[row]))
+            {
+                if (capacity[row] < size || !tried.Add(capacity[row]))
+                    continue;
+                rowByRun[index] = row;
+                capacity[row] -= size;
+                if (AssignRows(runs, index + 1, capacity, rowByRun, failed))
+                    return true;
+                capacity[row] += size;
+            }
+            return false;
         }
 
         private static bool Take(List<Tile> pool, char letter, out Tile tile)
@@ -358,10 +498,11 @@ namespace KotobaLink
             return true;
         }
 
+        // Leftmost column first, top to bottom, so the board grows downwards before sideways and stays on screen.
         private static bool FindSpace(Dictionary<Cell, Tile> board, int length, out Cell position)
         {
-            for (var row = 0; row < Rows; row++)
-                for (var column = 0; column + length <= Columns; column++)
+            for (var column = 0; column + length <= Columns; column++)
+                for (var row = 0; row < Rows; row++)
                 {
                     var free = true;
                     for (var offset = column - 1; offset <= column + length && free; offset++)

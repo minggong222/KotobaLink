@@ -10,6 +10,14 @@
       },
       "hash": "5c5d7426ffffc9f6d8f947381f681ecf277c6952"
     },
+    "com.mirven.unity-mcp": {
+      "version": "file:com.mirven.unity-mcp",
+      "depth": 0,
+      "source": "embedded",
+      "dependencies": {
+        "com.unity.modules.imgui": "1.0.0"
+      }
+    },
     "com.unity.2d.animation": {
       "version": "17.0.2",
       "depth": 0,

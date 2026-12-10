@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -6,7 +7,12 @@ namespace KotobaLink
 {
     public abstract class KotobaScreen : MonoBehaviour
     {
-        private static readonly Color PaperText = new(0.22f, 0.11f, 0.06f);
+        protected static readonly Color Ivory = new Color32(251, 237, 206, 255);
+        protected static readonly Color Gold = new Color32(225, 187, 123, 255);
+        protected static readonly Color Brass = new Color32(159, 119, 72, 255);
+        protected static readonly Color DarkInk = new Color32(23, 33, 37, 255);
+        protected static readonly Color Vermilion = new Color32(151, 55, 44, 255);
+        private static readonly Color PaperText = new Color32(51, 34, 24, 255);
         private static AudioSource music;
         private AudioSource effects;
 
@@ -52,6 +58,8 @@ namespace KotobaLink
             Safe.offsetMin = Safe.offsetMax = Vector2.zero;
         }
 
+        protected static readonly string[] DifficultyNames = { "쉬움", "보통", "어려움" };
+        protected static int Difficulty => Mathf.Clamp(PlayerPrefs.GetInt("difficulty", 1), 0, DifficultyNames.Length - 1);
         protected static float MusicVolume => PlayerPrefs.GetFloat("music", 0.65f);
         protected static float EffectVolume => PlayerPrefs.GetFloat("effects", 0.8f);
         protected static void ApplyVolume()
@@ -70,9 +78,14 @@ namespace KotobaLink
             }
         }
 
-        protected void Background(string asset)
+        protected void Background(string asset, float verticalPivot = .5f)
         {
-            var background = Image(Box(Root, "Background", Vector2.zero, Vector2.one), Media.Sprite(asset));
+            var rect = Box(Root, "Background", Vector2.zero, Vector2.one);
+            rect.pivot = new Vector2(.5f, verticalPivot);
+            var background = Image(rect, Media.Sprite(asset));
+            var aspect = rect.gameObject.AddComponent<AspectRatioFitter>();
+            aspect.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            aspect.aspectRatio = background.sprite.rect.width / background.sprite.rect.height;
             background.transform.SetAsFirstSibling();
         }
 
@@ -83,6 +96,19 @@ namespace KotobaLink
             rect.anchorMin = min;
             rect.anchorMax = max;
             rect.offsetMin = rect.offsetMax = Vector2.zero;
+            return rect;
+        }
+
+        /// <summary>
+        /// Pins a rect to its anchors with offsets in reference pixels (1600x900 design).
+        /// The canvas expands past 1600x900 on every screen, so pinned parts keep their size and only gaps grow.
+        /// </summary>
+        public static RectTransform Pin(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax,
+            Vector2 offsetMin, Vector2 offsetMax)
+        {
+            var rect = Box(parent, name, anchorMin, anchorMax);
+            rect.offsetMin = offsetMin;
+            rect.offsetMax = offsetMax;
             return rect;
         }
 
@@ -103,6 +129,14 @@ namespace KotobaLink
             return image;
         }
 
+        protected static RectTransform Inset(RectTransform parent, string name, float horizontal, float vertical)
+        {
+            var inner = Box(parent, name, Vector2.zero, Vector2.one);
+            inner.offsetMin = new Vector2(horizontal, vertical);
+            inner.offsetMax = -inner.offsetMin;
+            return inner;
+        }
+
         protected Text Label(RectTransform rect, string value, int size, Color color, TextAnchor alignment = TextAnchor.MiddleCenter)
         {
             var text = rect.gameObject.AddComponent<Text>();
@@ -115,25 +149,80 @@ namespace KotobaLink
             return text;
         }
 
-        protected Button ArtButton(RectTransform rect, string art, Action action)
+        protected Text DisplayLabel(RectTransform rect, string value, int size, Color color, TextAnchor alignment)
         {
-            var image = Image(rect, Media.Sprite(art), true);
-            image.preserveAspect = true;
+            var title = Label(rect, value, size, color, alignment);
+            title.font = Media.DisplayFont ? Media.DisplayFont : Media.Font;
+            return title;
+        }
+
+        protected Image Frame(RectTransform rect, string art, float borderScale, bool raycast = false)
+        {
+            if (raycast)
+                Image(rect, raycast: true).color = Color.clear;
+            // The lacquer sprite has transparent padding above and below the tray.
+            // A raycast frame already put an Image on rect, so the artwork needs its own child.
+            var artworkRect = art == "LacquerFrameV3" ? Inset(rect, "Frame", 0, -76 / borderScale)
+                : raycast ? Inset(rect, "Frame", 0, 0) : rect;
+            var image = Image(artworkRect, Media.Sprite(art));
+            image.type = UnityEngine.UI.Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = borderScale;
+            return image;
+        }
+
+        /// <summary>A 9-sliced UI sprite; a larger multiplier draws thinner borders and smaller corners.</summary>
+        protected Image Skin(RectTransform rect, string art, float multiplier, bool raycast = false)
+        {
+            var image = Image(rect, Media.Sprite(art), raycast);
+            image.type = UnityEngine.UI.Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = multiplier;
+            return image;
+        }
+
+        private static readonly Color PlaqueText = new Color32(240, 214, 150, 255);
+
+        /// <summary>Gold-framed plaque buttons: vermilion for the main action, dark lacquer for everything else.</summary>
+        protected Button Control(RectTransform rect, string caption, Action action, bool primary = false, int fontSize = 25)
+        {
+            var face = Skin(rect, primary ? "UiButtonShu" : "UiButtonKuro", 4f, true);
+            // The plaque's 3D lip sits below the face, so centre the caption on the face itself.
+            var captionRect = Box(rect, "Caption", new Vector2(.1f, .16f), new Vector2(.9f, .92f));
+            var text = Label(captionRect, caption, fontSize, primary ? Ivory : PlaqueText);
+            text.fontStyle = FontStyle.Bold;
+            text.resizeTextForBestFit = true;
+            text.resizeTextMinSize = 14;
+            text.resizeTextMaxSize = fontSize;
+            var shadow = text.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(.08f, .03f, .01f, .85f);
+            shadow.effectDistance = new Vector2(0, -2f);
             var button = rect.gameObject.AddComponent<Button>();
-            button.targetGraphic = image;
+            button.targetGraphic = face;
+            button.colors = new ColorBlock
+            {
+                normalColor = Color.white,
+                highlightedColor = new Color(1.06f, 1.04f, 1f),
+                selectedColor = Color.white,
+                pressedColor = new Color(.86f, .84f, .82f),
+                disabledColor = new Color(.6f, .58f, .56f, 1f),
+                colorMultiplier = 1,
+                fadeDuration = .1f
+            };
             button.onClick.AddListener(() => action());
+            rect.gameObject.AddComponent<ButtonFeel>();
             return button;
         }
 
-        protected RectTransform Panel(string name, bool scrollArtwork = true)
+        protected RectTransform Panel(string name)
         {
-            var overlay = Box(Safe, name, Vector2.zero, Vector2.one);
-            Image(overlay, raycast: true).color = new Color(0, 0, 0, .68f);
-            var panel = Box(overlay, "Panel", new Vector2(.18f, .09f), new Vector2(.82f, .91f));
-            if (scrollArtwork)
-                Image(panel, Media.Sprite("Help"));
-            else
-                Image(panel).color = new Color(.96f, .9f, .75f);
+            var overlay = Box(Root, name, Vector2.zero, Vector2.one);
+            Image(overlay, raycast: true).color = new Color(0.02f, .04f, .05f, .77f);
+            // Fixed size, centred, so popups look the same on wide phones and tablets.
+            var center = new Vector2(.5f, .5f);
+            var panel = Fixed(overlay, "Panel", center, center, Vector2.zero, new Vector2(928, 693));
+            Frame(panel, "WashiPanelV3", 2f);
+            var rule = Box(panel, "Header rule", new Vector2(.13f, .76f), new Vector2(.87f, .76f));
+            rule.sizeDelta = new Vector2(0, 2);
+            Image(rule).color = new Color32(157, 119, 66, 160);
             return panel;
         }
 
@@ -142,7 +231,82 @@ namespace KotobaLink
             Label(Box(panel, name, min, max), value, size, PaperText, alignment);
 
         protected void CloseButton(RectTransform panel) =>
-            ArtButton(Box(panel, "Back", new Vector2(.39f, .055f), new Vector2(.61f, .17f)), "BackBtn",
+            Control(Box(panel, "Back", new Vector2(.38f, .065f), new Vector2(.62f, .169f)), "닫기",
                 () => Destroy(panel.parent.gameObject));
+
+        protected void Settings()
+        {
+            var panel = Panel("Settings");
+            PaperLabel(panel, "Title", "설정", new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
+            AddVolume(panel, "배경 음악", "music", MusicVolume, .63f);
+            AddVolume(panel, "효과음", "effects", EffectVolume, .46f);
+            PaperLabel(panel, "Difficulty title", "상대 난이도", new Vector2(.2f, .32f), new Vector2(.8f, .39f), 30);
+            for (var i = 0; i < DifficultyNames.Length; i++)
+            {
+                var level = i;
+                var left = .17f + i * .225f;
+                Control(Box(panel, DifficultyNames[i], new Vector2(left, .205f), new Vector2(left + .21f, .3f)),
+                    DifficultyNames[i], () =>
+                    {
+                        PlayerPrefs.SetInt("difficulty", level);
+                        PlayerPrefs.Save();
+                        Sound(Media.Tile);
+                        // Rebuild the panel so the chosen level shows as selected.
+                        Destroy(panel.parent.gameObject);
+                        Settings();
+                    }, primary: level == Difficulty, fontSize: 22);
+            }
+            CloseButton(panel);
+        }
+
+        private void AddVolume(RectTransform panel, string title, string key, float value, float y)
+        {
+            PaperLabel(panel, title, title, new Vector2(.2f, y), new Vector2(.8f, y + .08f), 30);
+            var bar = Box(panel, key, new Vector2(.25f, y - .065f), new Vector2(.75f, y - .01f));
+            Image(Box(bar, "Track", new Vector2(0, .38f), new Vector2(1, .62f))).color = new Color(.35f, .23f, .12f);
+            var area = Box(bar, "Handle area", Vector2.zero, Vector2.one);
+            area.offsetMin = new Vector2(15, 0);
+            area.offsetMax = new Vector2(-15, 0);
+            var handle = Image(Fixed(area, "Handle", Vector2.zero, new Vector2(.5f, .5f), Vector2.zero, new Vector2(35, 32)),
+                Media.Sprite("MapleTileV2"), true);
+            var slider = bar.gameObject.AddComponent<Slider>();
+            slider.targetGraphic = handle;
+            slider.handleRect = handle.rectTransform;
+            slider.value = value;
+            slider.onValueChanged.AddListener(newValue =>
+            {
+                PlayerPrefs.SetFloat(key, newValue);
+                ApplyVolume();
+                if (key == "effects")
+                    Sound(Media.Tile);
+            });
+        }
+
+        protected void WordBookPanel()
+        {
+            var entries = WordBook.Entries;
+            var panel = Panel("Word book");
+            PaperLabel(panel, "Title", entries.Count == 0 ? "단어장" : $"단어장 · {entries.Count}개",
+                new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
+            var viewport = Box(panel, "Words viewport", new Vector2(.12f, .2f), new Vector2(.88f, .74f));
+            viewport.gameObject.AddComponent<RectMask2D>();
+            Image(viewport, raycast: true).color = Color.clear;
+            var content = Box(viewport, "Words", new Vector2(0, 1), Vector2.one);
+            content.pivot = new Vector2(.5f, 1);
+            var list = Label(content, entries.Count == 0
+                    ? "아직 모은 단어가 없습니다.\n게임에서 나와 상대가 만든 단어가 뜻과 함께 여기에 쌓입니다."
+                    : string.Join("\n", entries.Select(entry =>
+                        entry.meaning == entry.word ? entry.word : entry.word + "  ·  " + entry.meaning)),
+                24, PaperText, entries.Count == 0 ? TextAnchor.UpperCenter : TextAnchor.UpperLeft);
+            list.lineSpacing = 1.15f;
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var scroll = viewport.gameObject.AddComponent<ScrollRect>();
+            scroll.viewport = viewport;
+            scroll.content = content;
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 30;
+            CloseButton(panel);
+        }
     }
 }

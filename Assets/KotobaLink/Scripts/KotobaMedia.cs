@@ -8,6 +8,7 @@ namespace KotobaLink
         public Sprite[] Artwork;
         public TextAsset Dictionary;
         public Font Font;
+        public Font DisplayFont;
         public AudioClip Music;
         public AudioClip Tile;
         public AudioClip Move;
