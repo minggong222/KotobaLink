@@ -36,8 +36,8 @@ namespace KotobaLink
         private RectTransform rackContent;
         private ScrollRect rackScroll;
         private Text status;
-        private Text playerCount;
-        private Text botCount;
+        private Text[] seatCounts;
+        private Text[] seatCaptions;
         private Text deckCount;
         private Text hintCaption;
         private Button undo;
@@ -56,12 +56,38 @@ namespace KotobaLink
         private RectTransform variantPicker;
         public TileView TilePrefab;
 
+        // The seat this device plays: 0 offline and for the online host, the given seat for an online guest.
+        private int Local;
+        private List<Match.Tile> Mine => match.Seats[Local].Hand;
+        private bool Solo => match.Seats.Count == 2;
+        // Online: null offline. The host keeps the real match; a guest rebuilds its view from every state the host sends.
+        private Online online;
+        private bool Host => online != null && online.IsHost;
+        private bool Guest => online != null && !online.IsHost;
+        private bool othersRunning;
+        private bool waitingForHost;
+        private readonly List<string> playedBy = new();
+        private (int turns, int seat) turnStamp = (-1, -1);
+        private float turnStarted;
+        private float guestDeadline;
+        private Text timer;
+        // Online: the board the current player is arranging, shown live until the turn is submitted.
+        private Dictionary<Match.Cell, Match.Tile> preview;
+        private int previewSeat = -1;
+        private string sharedLayout;
+        private (int turns, int seat) sharedTurn = (-1, -1);
+        private Dictionary<Match.Cell, Match.Tile> ShownBoard => preview ?? match.Board;
+
+        /// <summary>The name to show for a seat: "나" for this device.</summary>
+        private string Who(int seat) => seat == Local ? "나" : match.Seats[seat].Name;
+
         protected override void Awake()
         {
             base.Awake();
             dictionary = new WordDictionary(Media.Dictionary.text);
             brain = new BotBrain(dictionary);
-            match = new Match(dictionary, UnityEngine.Random.Range(0, int.MaxValue));
+            online = Online.Instance != null && Online.Instance.Playing ? Online.Instance : null;
+            CreateMatch();
             Background("BoardCloth");
             // Decorations sit in the screen corners at a fixed size, clear of the buttons on every aspect ratio.
             Corner("ClothCornerTL", Vector2.up, new Vector2(-24, 0), new Vector2(322, 306));
@@ -78,6 +104,61 @@ namespace KotobaLink
                 primary: true, fontSize: 30);
             Register("Reset", "되돌리기", Vector2.right, new Vector2(-312, 32), new Vector2(-136, 113), ResetTurn);
             Render();
+            if (Host)
+            {
+                online.SubmissionReceived += OnSubmission;
+                online.SeatLeft += OnSeatLeft;
+                online.PreviewReceived += OnPreview;
+                TurnEnded();
+                AnnounceTurn();
+            }
+            if (Guest)
+            {
+                online.StateReceived += ApplyState;
+                online.ErrorReceived += OnHostError;
+                online.PreviewReceived += OnPreview;
+                if (online.LatestState != null)
+                    ApplyState(online.LatestState);
+            }
+            if (online != null)
+                online.Closed += OnConnectionClosed;
+        }
+
+        private void CreateMatch()
+        {
+            var seed = UnityEngine.Random.Range(0, int.MaxValue);
+            if (online == null)
+            {
+                var seats = new List<Match.Seat> { new("나", Match.SeatKind.Human) };
+                for (var i = 1; i <= Opponents; i++)
+                    seats.Add(new Match.Seat(Opponents == 1 ? "상대" : "상대 " + i, Match.SeatKind.Bot));
+                match = new Match(dictionary, seed, seats);
+                return;
+            }
+            if (online.IsHost)
+            {
+                // Who goes first is random online, since the first seat wins more often.
+                var seats = online.Names.Select((name, i) => new Match.Seat(name, i == 0 ? Match.SeatKind.Human : Match.SeatKind.Remote)).ToList();
+                match = new Match(dictionary, seed, seats, UnityEngine.Random.Range(0, seats.Count));
+                return;
+            }
+            // A guest shows an empty table until the host's first state arrives.
+            Local = online.Seat;
+            waitingForHost = true;
+            busy = true;
+            var names = online.Names.ToArray();
+            match = Match.Restore(dictionary, new MatchState
+            {
+                Seat = Local,
+                Names = names,
+                Counts = names.Select(_ => Match.StartingHand).ToArray(),
+                WordCounts = new int[names.Length],
+                LastWords = names.Select(_ => "").ToArray(),
+                Current = (Local + 1) % names.Length,
+                Winner = -1,
+                Board = Array.Empty<PlacedTile>(),
+                Hand = Array.Empty<PlacedTile>()
+            });
         }
 
         private void Corner(string art, Vector2 corner, Vector2 position, Vector2 size)
@@ -95,19 +176,21 @@ namespace KotobaLink
             // No scrolling: rows fill the felt's height (bigger tiles on tall screens), and the board shrinks
             // whenever needed so every used column plus two empty ones stays visible.
             var scale = Mathf.Clamp(boardViewport.rect.height / (Match.Rows * CellSize), .5f, 1.6f);
-            var used = match.Board.Count == 0 ? 0 : match.Board.Keys.Max(cell => cell.Column) + 1;
+            var used = ShownBoard.Count == 0 ? 0 : ShownBoard.Keys.Max(cell => cell.Column) + 1;
             var needed = Mathf.Min(Match.Columns, used + 2);
             scale = Mathf.Min(scale, boardViewport.rect.width / (needed * CellSize));
-            if (!ghost && match.Hand.Count > 0 && RackColumnsFor(match.Hand.Count) != rackColumns)
+            if (!ghost && Mine.Count > 0 && RackColumnsFor(Mine.Count) != rackColumns)
                 Render();
             if (scale > 0 && !Mathf.Approximately(boardContent.localScale.x, scale))
                 boardContent.localScale = new Vector3(scale, scale, 1);
+            if (online != null)
+                UpdateTimer();
         }
 
         private void CreateHeader()
         {
             Control(Pin(Safe, "Main menu", Vector2.up, Vector2.up, new Vector2(136, -110), new Vector2(240, -50)), "‹ 메뉴",
-                () => SceneManager.LoadScene("MainMenu"), fontSize: 19);
+                LeaveToMenu, fontSize: 19);
             Control(Pin(Safe, "Settings", Vector2.up, Vector2.up, new Vector2(250, -110), new Vector2(354, -50)), "설정",
                 Settings, fontSize: 19);
             var title = DisplayLabel(Pin(Safe, "Game title", Vector2.up, Vector2.up, new Vector2(368, -114), new Vector2(590, -50)),
@@ -116,25 +199,45 @@ namespace KotobaLink
             title.resizeTextMinSize = 24;
             title.resizeTextMaxSize = 37;
 
-            var counts = Pin(Safe, "Tile counts", Vector2.one, Vector2.one, new Vector2(-581, -128), new Vector2(-152, -42));
+            // One column per seat plus the deck; narrower columns once there are more opponents.
+            var columns = match.Seats.Count + 1;
+            var width = columns * (Solo ? 143f : 104f);
+            var counts = Pin(Safe, "Tile counts", Vector2.one, Vector2.one, new Vector2(-152 - width, -128), new Vector2(-152, -42));
             Skin(counts, "UiPill", 2.4f);
-            playerCount = Stat(counts, "내 타일", .035f, .333f, true);
-            botCount = Stat(counts, "상대 타일", .338f, .663f, true);
-            deckCount = Stat(counts, "남은 타일", .668f, .966f, false);
+            seatCounts = new Text[match.Seats.Count];
+            seatCaptions = new Text[match.Seats.Count];
+            for (var i = 0; i < columns; i++)
+            {
+                var left = Mathf.Lerp(.035f, .966f, (float)i / columns) + (i > 0 ? .005f : 0);
+                var right = Mathf.Lerp(.035f, .966f, (float)(i + 1) / columns) - (i < columns - 1 ? .005f : 0);
+                if (i == match.Seats.Count)
+                {
+                    deckCount = Stat(counts, "남은 타일", left, right, false, out _);
+                    break;
+                }
+                seatCounts[i] = Stat(counts, Caption(i), left, right, true, out seatCaptions[i]);
+            }
 
             // Stretches between the title and the counts, so wide phones get a wider status line.
-            var statusArea = Pin(Safe, "Status area", Vector2.up, Vector2.one, new Vector2(594, -128), new Vector2(-608, -42));
+            var statusArea = Pin(Safe, "Status area", Vector2.up, Vector2.one, new Vector2(594, -128), new Vector2(-179 - width, -42));
             Skin(statusArea, "UiPill", 2.4f);
             var mark = Fixed(statusArea, "Turn accent", new Vector2(.5f, .2f), new Vector2(.5f, .5f),
                 Vector2.zero, new Vector2(34, 2));
             Image(mark).color = Gold;
-            status = Label(Box(statusArea, "Turn status", new Vector2(.06f, .26f), new Vector2(.94f, .94f)), "내 차례", 25, Ivory);
+            // Online, the right end holds the turn countdown.
+            status = Label(Box(statusArea, "Turn status", new Vector2(.06f, .26f), new Vector2(online != null ? .8f : .94f, .94f)),
+                "내 차례", 25, Ivory);
             status.resizeTextForBestFit = true;
             status.resizeTextMinSize = 17;
             status.resizeTextMaxSize = 25;
+            // Online turn countdown, at the right end of the status line.
+            timer = DisplayLabel(Box(statusArea, "Turn timer", new Vector2(.78f, .2f), new Vector2(.96f, .9f)), "", 24, Gold,
+                TextAnchor.MiddleRight);
         }
 
-        private Text Stat(RectTransform parent, string caption, float left, float right, bool separator)
+        private string Caption(int seat) => seat == Local ? "내 타일" : Solo && online == null ? "상대 타일" : match.Seats[seat].Name;
+
+        private Text Stat(RectTransform parent, string caption, float left, float right, bool separator, out Text label)
         {
             var card = Box(parent, caption, new Vector2(left, .16f), new Vector2(right, .87f));
             if (separator)
@@ -144,8 +247,8 @@ namespace KotobaLink
                 Image(line).color = new Color(.86f, .67f, .44f, .32f);
             }
             // Overflow so a line taller than its small box never disappears (the serif font's line is tall).
-            Label(Box(card, "Label", new Vector2(0, .56f), Vector2.one), caption, 16, Ivory)
-                .verticalOverflow = VerticalWrapMode.Overflow;
+            label = Label(Box(card, "Label", new Vector2(0, .56f), Vector2.one), caption, 16, Ivory);
+            label.verticalOverflow = VerticalWrapMode.Overflow;
             var value = DisplayLabel(Box(card, "Value", Vector2.zero, new Vector2(1, .60f)),
                 "", 29, Gold, TextAnchor.MiddleCenter);
             value.verticalOverflow = VerticalWrapMode.Overflow;
@@ -238,11 +341,13 @@ namespace KotobaLink
             }
             tiles.Clear();
             // Fill the first row, then the second; past two full rows both grow and the rack scrolls sideways.
-            rackColumns = RackColumnsFor(match.Hand.Count);
+            rackColumns = RackColumnsFor(Mine.Count);
             rackContent.sizeDelta = new Vector2(RackSize * rackColumns, 152);
-            for (var i = 0; i < match.Hand.Count; i++)
-                AddTile(match.Hand[i], null, rackContent, TopLeft, RackPoint(i, rackColumns), RackTile);
-            foreach (var pair in match.Board)
+            for (var i = 0; i < Mine.Count; i++)
+                AddTile(Mine[i], null, rackContent, TopLeft, RackPoint(i, rackColumns), RackTile);
+            if (preview != null && (previewSeat != match.Current || match.Over))
+                preview = null;
+            foreach (var pair in ShownBoard)
             {
                 var view = AddTile(pair.Value, pair.Key, boardContent, TopLeft, CellPoint(pair.Key));
                 if (beforeBot != null && beforeBot.TryGetValue(pair.Value.Id, out var old) && !old.Equals(pair.Key))
@@ -251,12 +356,57 @@ namespace KotobaLink
                     StartCoroutine(Animate((RectTransform)view.transform, CellPoint(pair.Key) + Vector2.up * 70, CellPoint(pair.Key)));
             }
             rackScroll.horizontalNormalizedPosition = rackScrollPosition;
-            playerCount.text = match.Hand.Count.ToString();
-            botCount.text = match.BotHand.Count.ToString();
+            // Tiles someone has laid out but not submitted already count as gone from their hand.
+            var saved = match.Board.Values.Select(tile => tile.Id).ToHashSet();
+            var pending = preview == null ? 0 : preview.Values.Count(tile => !saved.Contains(tile.Id));
+            for (var i = 0; i < seatCounts.Length; i++)
+            {
+                var count = match.Seats[i].Hand.Count - (preview != null && i == previewSeat ? pending : 0);
+                seatCounts[i].text = Mathf.Max(0, count).ToString();
+                // The seat whose turn it is glows, so a round with several bots is easy to follow.
+                seatCaptions[i].color = !match.Over && match.Current == i ? HintGlow : Ivory;
+                seatCaptions[i].text = Caption(i);
+            }
             deckCount.text = match.DeckCount.ToString();
             foreach (var button in controls)
                 button.interactable = match.CanEdit && !busy;
             undo.interactable = match.CanUndo && !busy;
+            ShareLayout();
+        }
+
+        // Online, on this device's turn: every change to the board goes out so the others watch the word take shape.
+        private void ShareLayout()
+        {
+            if (online == null || !match.CanEdit || waitingForHost)
+                return;
+            var layout = match.Layout();
+            var key = string.Join(";", layout.OrderBy(tile => tile.Id).Select(tile => $"{tile.Id},{tile.Letter},{tile.Row},{tile.Column}"));
+            var turn = (match.Turns, match.Current);
+            if (turn != sharedTurn)
+            {
+                // The turn's starting board is what everyone already has.
+                sharedTurn = turn;
+                sharedLayout = key;
+                return;
+            }
+            if (key == sharedLayout)
+                return;
+            sharedLayout = key;
+            online.SendPreview(layout);
+        }
+
+        // Someone else's board in progress. Tiles slide or drop in as they move, just like a finished turn.
+        private void OnPreview(int seat, PlacedTile[] board)
+        {
+            if (!this || match.Over || seat != match.Current || seat == Local)
+                return;
+            var previous = ShownBoard.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
+            preview = (board ?? Array.Empty<PlacedTile>()).ToDictionary(tile => tile.Cell, tile => tile.ToTile());
+            previewSeat = seat;
+            var added = preview.Values.Select(tile => tile.Id).Where(id => !previous.ContainsKey(id)).ToHashSet();
+            if (added.Count > 0)
+                Sound(Media.Tile);
+            Render(previous, added);
         }
 
         private TileView AddTile(Match.Tile tile, Match.Cell? cell, RectTransform parent, Vector2 anchor, Vector2 position,
@@ -267,8 +417,10 @@ namespace KotobaLink
             rect.anchorMin = rect.anchorMax = rect.pivot = anchor;
             rect.anchoredPosition = position;
             rect.sizeDelta = new Vector2(size, size);
+            // Tiles another player has placed but not yet submitted glow like a finished move.
+            var pending = preview != null && cell.HasValue && !match.Board.Values.Any(placed => placed.Id == tile.Id);
             Color? glow = hinted.Contains(tile.Id) || hintBoardIds.Contains(tile.Id) ? HintGlow
-                : botFresh.Contains(tile.Id) ? BotGlow : null;
+                : botFresh.Contains(tile.Id) || pending ? BotGlow : null;
             view.Bind(this, tile, cell, glow);
             tiles.Add(tile.Id, view);
             return view;
@@ -513,7 +665,7 @@ namespace KotobaLink
             status.text = "힌트를 찾는 중…";
             Render();
             var board = match.Words();
-            var hand = match.Hand.ToArray();
+            var hand = Mine.ToArray();
             try
             {
                 hintWords = await Search(hand, board, 3, false);
@@ -611,8 +763,13 @@ namespace KotobaLink
         {
             if (busy || !match.CanEdit || ghost)
                 return;
+            if (Guest)
+            {
+                SubmitToHost(draw);
+                return;
+            }
             var previousDeckCount = match.DeckCount;
-            var error = match.EndPlayerTurn(draw);
+            var error = match.EndTurn(draw);
             if (error != null)
             {
                 status.text = error;
@@ -620,66 +777,320 @@ namespace KotobaLink
             }
             HideTooltip();
             ClearHint();
-            Collect(match.LastPlayerWords);
+            CloseVariants();
+            Collect(match.Seats[Local].LastWords);
+            TurnEnded();
             Render();
-            if (match.Result != null)
+            if (match.Over)
             {
                 Result();
                 return;
             }
             if (match.DeckCount < previousDeckCount)
                 Sound(Media.Tile);
-            status.text = "상대 차례";
-            var previous = match.Board.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
-            var newTiles = match.BotHand.Select(tile => tile.Id).ToHashSet();
-            string[] move = null;
-            // 쉬움: the bot skips some turns and draws instead. 어려움: it plays as many tiles as it can.
+            await RunOthers();
+        }
+
+        // Plays every bot seat in order. Stops at this device's turn, at a remote player's turn, or at the end.
+        private async Task RunOthers()
+        {
+            if (othersRunning)
+                return;
+            othersRunning = true;
+            busy = true;
+            while (!match.Over && match.Current != Local && match.Turn.Kind == Match.SeatKind.Bot)
+            {
+                var seat = match.Turn;
+                status.text = Who(match.Current) + " 차례";
+                Render();
+                string[] move;
+                try
+                {
+                    move = await BotMove(seat);
+                    if (!this)
+                        return;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                var previous = match.Board.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
+                var newTiles = seat.Hand.Select(tile => tile.Id).ToHashSet();
+                if (match.PlayWords(move))
+                {
+                    Sound(Media.Move);
+                    playedBy.Add(seat.Name);
+                    MarkFresh(seat.LastWords);
+                    Collect(seat.LastWords);
+                }
+                TurnEnded();
+                Render(previous, newTiles);
+                // A short beat between bots so each move can be seen landing.
+                if (!match.Over && match.Current != Local && match.Turn.Kind == Match.SeatKind.Bot)
+                {
+                    await Task.Delay(700);
+                    if (!this)
+                        return;
+                }
+            }
+            othersRunning = false;
+            busy = false;
+            AnnounceTurn();
+        }
+
+        // Says whose turn it is now, and on this device's turn shows the words everyone made this round.
+        private void AnnounceTurn()
+        {
+            Render();
+            if (match.Over)
+            {
+                StartCoroutine(FinishAfterMoves());
+                return;
+            }
+            if (match.Current != Local)
+            {
+                status.text = Who(match.Current) + " 차례";
+                return;
+            }
+            status.text = online != null ? "내 차례"
+                : Solo ? playedBy.Count > 0 ? "상대가 단어를 만들었습니다. 내 차례" : "상대가 차례를 넘겼습니다. 내 차례"
+                : playedBy.Count > 0 ? string.Join(", ", playedBy) + " 단어 완성 · 내 차례" : "모두 차례를 넘겼습니다. 내 차례";
+            playedBy.Clear();
+            ShowTurnWords();
+        }
+
+        private void MarkFresh(IEnumerable<string> words)
+        {
+            var pending = words.ToList();
+            foreach (var run in match.Words())
+                if (pending.Remove(run.Word))
+                    botFresh.UnionWith(run.Tiles.Select(tile => tile.Id));
+        }
+
+        // Host: every finished turn goes out to the guests at once.
+        private void TurnEnded()
+        {
+            if (Host)
+                online.SendStates(match, Online.TurnSeconds);
+        }
+
+        // Host: a guest sent its turn. Refusals go back to that guest only.
+        private async void OnSubmission(int seat, Online.Submission submission)
+        {
+            if (!this)
+                return;
+            if (match.Over || seat != match.Current || match.Turn.Kind != Match.SeatKind.Remote)
+            {
+                online.SendError(seat, "지금은 차례가 아닙니다.");
+                return;
+            }
+            var previous = ShownBoard.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
+            var newTiles = match.Turn.Hand.Select(tile => tile.Id).Where(id => !previous.ContainsKey(id)).ToHashSet();
+            var deck = match.DeckCount;
+            preview = null;
+            var error = match.SubmitLayout(submission.Board, submission.Draw);
+            if (error != null)
+            {
+                online.SendError(seat, error);
+                return;
+            }
+            var mover = match.Seats[seat];
+            if (mover.LastWords.Count > 0)
+            {
+                Sound(Media.Move);
+                MarkFresh(mover.LastWords);
+                Collect(mover.LastWords);
+            }
+            else if (match.DeckCount < deck)
+                Sound(Media.Tile);
+            TurnEnded();
+            Render(previous, newTiles);
+            await RunOthers();
+        }
+
+        // Host: a guest left mid-game, so the AI takes over that seat.
+        private async void OnSeatLeft(int seat)
+        {
+            if (!this || match.Over)
+                return;
+            match.Substitute(seat);
+            if (previewSeat == seat)
+                preview = null;
+            ShowTooltip(match.Seats[seat].Name.Replace(" (AI)", "") + "님이 나가서 AI가 대신합니다.", 4f);
+            TurnEnded();
+            Render();
+            if (match.Current == seat)
+                await RunOthers();
+        }
+
+        // Guest: check locally first, then let the host decide. Its next state (or an error) ends the wait.
+        private void SubmitToHost(bool draw)
+        {
+            if (!draw)
+            {
+                var error = match.CheckTurn();
+                if (error != null)
+                {
+                    status.text = error;
+                    return;
+                }
+            }
+            CloseVariants();
+            busy = true;
+            status.text = draw ? "타일을 뽑는 중…" : "단어를 확인하는 중…";
+            Render();
+            online.Submit(new Online.Submission { Draw = draw, Board = draw ? Array.Empty<PlacedTile>() : match.Layout() });
+        }
+
+        private void OnHostError(string message)
+        {
+            if (!this)
+                return;
+            busy = false;
+            status.text = message;
+            Render();
+        }
+
+        // Guest: the host's state replaces this device's view, with the same animations as a local turn.
+        private void ApplyState(MatchState state)
+        {
+            if (!this)
+                return;
+            var previous = ShownBoard.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
+            preview = null;
+            var mine = Mine.Select(tile => tile.Id).ToHashSet();
+            var mover = match.Current;
+            var wasWaiting = waitingForHost;
+            CloseVariants();
+            HideTooltipIfStale();
+            match = Match.Restore(dictionary, state);
+            guestDeadline = Time.realtimeSinceStartup + state.TimeLeft;
+            waitingForHost = false;
+            busy = false;
+            var newTiles = match.Board.Values.Select(tile => tile.Id).Where(id => !previous.ContainsKey(id)).ToHashSet();
+            if (!wasWaiting && mover != match.Current)
+            {
+                if (mover == Local)
+                    ClearHint();
+                var words = match.Seats[mover].LastWords;
+                if (words.Count > 0)
+                {
+                    Sound(Media.Move);
+                    if (mover != Local)
+                        MarkFresh(words);
+                    Collect(words);
+                }
+                else if (newTiles.Count == 0)
+                    Sound(Media.Tile);
+            }
+            newTiles.ExceptWith(mine);
+            Render(wasWaiting ? null : previous, wasWaiting ? null : newTiles);
+            AnnounceTurn();
+        }
+
+        private void HideTooltipIfStale()
+        {
+            if (match.Current == Local)
+                HideTooltip();
+        }
+
+        private void UpdateTimer()
+        {
+            if (match.Over || waitingForHost)
+            {
+                timer.text = "";
+                return;
+            }
+            var now = Time.realtimeSinceStartup;
+            float left;
+            if (Host)
+            {
+                var stamp = (match.Turns, match.Current);
+                if (stamp != turnStamp)
+                {
+                    turnStamp = stamp;
+                    turnStarted = now;
+                }
+                left = Online.TurnSeconds - (now - turnStarted);
+                // Time is up: the turn becomes a draw. A drag in progress gets to finish first.
+                if (left <= 0 && !othersRunning)
+                {
+                    if (match.Current == Local && !busy && !ghost)
+                        EndTurn(true);
+                    else if (match.Turn.Kind == Match.SeatKind.Remote)
+                        OnSubmission(match.Current, new Online.Submission { Draw = true });
+                }
+            }
+            else
+                left = guestDeadline - now;
+            var seconds = Mathf.Max(0, Mathf.CeilToInt(left));
+            timer.text = match.Turn.Kind == Match.SeatKind.Bot ? "" : seconds + "초";
+            timer.color = seconds <= 10 ? new Color(1f, .55f, .45f) : Gold;
+        }
+
+        private void OnConnectionClosed(string message)
+        {
+            if (!this || match.Over)
+                return;
+            online = null;
+            MenuScreen.NoticeOnReturn(message);
+            SceneManager.LoadScene("MainMenu");
+        }
+
+        private void LeaveToMenu()
+        {
+            if (online != null)
+            {
+                var leaving = online;
+                Unsubscribe();
+                online = null;
+                leaving.Close(null);
+            }
+            SceneManager.LoadScene("MainMenu");
+        }
+
+        private void Unsubscribe()
+        {
+            if (online == null)
+                return;
+            online.SubmissionReceived -= OnSubmission;
+            online.SeatLeft -= OnSeatLeft;
+            online.StateReceived -= ApplyState;
+            online.ErrorReceived -= OnHostError;
+            online.Closed -= OnConnectionClosed;
+            online.PreviewReceived -= OnPreview;
+        }
+
+        // 쉬움: the bot skips some turns and draws instead. 어려움: it plays as many tiles as it can.
+        private async Task<string[]> BotMove(Match.Seat seat)
+        {
             var (maxTiles, preferMore, skip) = Difficulty switch
             {
                 0 => (3, false, .4f),
                 2 => (5, true, 0f),
                 _ => (3, false, 0f)
             };
+            if (UnityEngine.Random.value < skip)
+                return null;
             try
             {
-                if (UnityEngine.Random.value >= skip)
-                    move = await Search(match.BotHand, match.Words(), maxTiles, preferMore);
-                if (!this)
-                    return;
+                return await Search(seat.Hand, match.Words(), maxTiles, preferMore);
             }
             catch (OperationCanceledException)
             {
-                return;
+                throw;
             }
             catch (Exception exception)
             {
-                if (!this)
-                    return;
                 Debug.LogException(exception);
+                return null;
             }
-            var played = match.EndBotTurn(move);
-            status.text = played ? "상대가 단어를 만들었습니다. 내 차례" : "상대가 차례를 넘겼습니다. 내 차례";
-            if (played)
-            {
-                Sound(Media.Move);
-                var pending = match.LastBotWords.ToList();
-                foreach (var run in match.Words())
-                    if (pending.Remove(run.Word))
-                        botFresh.UnionWith(run.Tiles.Select(tile => tile.Id));
-                Collect(match.LastBotWords);
-            }
-            ShowTurnWords();
-            Render(previous, newTiles);
-            if (match.Result != null)
-                StartCoroutine(FinishAfterMoves());
         }
 
-        // Show what both sides made this turn, with meanings, so every word is a small lesson.
+        // Show what every seat made this round, with meanings, so every word is a small lesson.
         private void ShowTurnWords()
         {
-            var lines = match.LastPlayerWords.Select(word => "나  " + Describe(word))
-                .Concat(match.LastBotWords.Select(word => "상대  " + Describe(word)))
-                .ToList();
+            var lines = match.Seats.SelectMany((seat, i) => seat.LastWords.Select(word => Who(i) + "  " + Describe(word))).ToList();
             if (lines.Count > 0)
                 ShowTooltip(string.Join("\n", lines), 5f);
         }
@@ -692,12 +1103,9 @@ namespace KotobaLink
 
         private void Result()
         {
-            var (title, key) = match.Result switch
-            {
-                "Player Win" => ("승리!", "wins"),
-                "AI Win" => ("패배", "losses"),
-                _ => ("무승부", "draws")
-            };
+            var (title, key) = match.Winner == Local ? ("승리!", "wins")
+                : match.Winner < 0 ? ("무승부", "draws")
+                : (Solo ? "패배" : Who(match.Winner) + " 승리", "losses");
             if (!recorded)
             {
                 recorded = true;
@@ -708,26 +1116,30 @@ namespace KotobaLink
             var panel = Panel("Result");
             PaperLabel(panel, "Result title", title, new Vector2(.18f, .77f), new Vector2(.82f, .94f), 60);
             var stats = PaperLabel(panel, "Stats", string.Join("\n",
-                    $"난이도 {DifficultyNames[Difficulty]}  ·  진행한 차례 {match.Turns}",
-                    $"남은 타일  나 {match.Hand.Count}  /  상대 {match.BotHand.Count}",
-                    $"만든 단어  나 {match.PlayerWordCount}개  /  상대 {match.BotWordCount}개",
-                    $"가장 긴 단어  {(match.LongestWord.Length > 0 ? Describe(match.LongestWord) : "-")}",
+                    (online != null ? "온라인 대전" : $"난이도 {DifficultyNames[Difficulty]}") +
+                    $"  ·  상대 {match.Seats.Count - 1}명  ·  진행한 차례 {match.Turns}",
+                    "남은 타일  " + string.Join("  /  ", match.Seats.Select((seat, i) => $"{Who(i)} {seat.Hand.Count}")),
+                    "만든 단어  " + string.Join("  /  ", match.Seats.Select((seat, i) => $"{Who(i)} {seat.WordCount}개")),
+                    $"가장 긴 단어  {(Longest.Length > 0 ? Describe(Longest) : "-")}",
                     $"통산 전적  {PlayerPrefs.GetInt("wins")}승 {PlayerPrefs.GetInt("losses")}패 {PlayerPrefs.GetInt("draws")}무"),
                 new Vector2(.12f, .37f), new Vector2(.88f, .74f), 26);
             stats.resizeTextForBestFit = true;
             stats.resizeTextMinSize = 16;
             stats.resizeTextMaxSize = 26;
             stats.lineSpacing = 1.2f;
-            Control(Box(panel, "Restart", new Vector2(.12f, .2f), new Vector2(.38f, .32f)), "다시 하기",
-                () => SceneManager.LoadScene("Game"), primary: true);
+            // Online rooms close after one game; a new one starts from the menu.
+            Control(Box(panel, "Restart", new Vector2(.12f, .2f), new Vector2(.38f, .32f)), online != null ? "새 방 찾기" : "다시 하기",
+                online != null ? LeaveToMenu : () => SceneManager.LoadScene("Game"), primary: true);
             Control(Box(panel, "Word book", new Vector2(.40f, .2f), new Vector2(.60f, .32f)), "단어장",
                 WordBookPanel);
-            Control(Box(panel, "Main menu", new Vector2(.62f, .2f), new Vector2(.88f, .32f)), "메인 메뉴",
-                () => SceneManager.LoadScene("MainMenu"));
+            Control(Box(panel, "Main menu", new Vector2(.62f, .2f), new Vector2(.88f, .32f)), "메인 메뉴", LeaveToMenu);
         }
+
+        private string Longest => match.Seats[Local].LongestWord;
 
         private void OnDestroy()
         {
+            Unsubscribe();
             lifetime.Cancel();
             lifetime.Dispose();
         }

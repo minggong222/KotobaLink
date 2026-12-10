@@ -102,33 +102,65 @@ namespace KotobaLink
             public WordRun(Cell start, Tile[] tiles) => (Start, Tiles) = (start, tiles);
         }
 
+        public enum SeatKind
+        {
+            /// <summary>Plays on this device: the board and hand are edited tile by tile.</summary>
+            Human,
+            /// <summary>Plays on this device through <see cref="BotBrain"/>.</summary>
+            Bot,
+            /// <summary>Plays on another device; its moves arrive as finished words.</summary>
+            Remote
+        }
+
+        public sealed class Seat
+        {
+            public string Name { get; internal set; }
+            public SeatKind Kind { get; internal set; }
+            public List<Tile> Hand { get; internal set; } = new();
+            public int WordCount { get; internal set; }
+            public string LongestWord { get; internal set; } = "";
+            /// <summary>New words from this seat's latest turn; empty if it drew or passed.</summary>
+            public IReadOnlyList<string> LastWords { get; internal set; } = Array.Empty<string>();
+            public Seat(string name, SeatKind kind) => (Name, Kind) = (name, kind);
+        }
+
         private readonly WordDictionary dictionary;
         private readonly List<char> deck;
+        private readonly Seat[] seats;
         private List<Tile> savedHand;
         private Dictionary<Cell, Tile> savedBoard = new();
         private readonly Stack<(List<Tile> hand, Dictionary<Cell, Tile> board)> history = new();
         private int nextId;
         private int emptyPasses;
+        private int firstSeat;
 
-        public List<Tile> Hand { get; private set; } = new();
-        public List<Tile> BotHand { get; } = new();
+        public IReadOnlyList<Seat> Seats => seats;
+        /// <summary>Index of the seat whose turn it is.</summary>
+        public int Current { get; private set; }
+        public Seat Turn => seats[Current];
         public Dictionary<Cell, Tile> Board { get; private set; } = new();
         public int DeckCount => deck.Count;
-        public bool WaitingForBot { get; private set; }
-        public string Result { get; private set; }
-        public bool CanEdit => !WaitingForBot && Result == null;
+        public bool Over { get; private set; }
+        /// <summary>Winning seat once <see cref="Over"/>; -1 for a draw.</summary>
+        public int Winner { get; private set; } = -1;
+        /// <summary>Tile-by-tile editing is only for a human seat on its own turn.</summary>
+        public bool CanEdit => !Over && Turn.Kind == SeatKind.Human;
         public bool CanUndo => CanEdit && history.Count > 0;
-
+        /// <summary>Completed rounds: every seat has had a turn.</summary>
         public int Turns { get; private set; }
-        public int PlayerWordCount { get; private set; }
-        public int BotWordCount { get; private set; }
-        public string LongestWord { get; private set; } = "";
-        public IReadOnlyList<string> LastPlayerWords { get; private set; } = Array.Empty<string>();
-        public IReadOnlyList<string> LastBotWords { get; private set; } = Array.Empty<string>();
 
-        public Match(WordDictionary dictionary, int seed)
+        private List<Tile> Hand
         {
+            get => Turn.Hand;
+            set => Turn.Hand = value;
+        }
+
+        public Match(WordDictionary dictionary, int seed, IReadOnlyList<Seat> players, int firstSeat = 0)
+        {
+            if (players.Count < 2 || players.Count > 4)
+                throw new ArgumentException("A match needs 2 to 4 seats.", nameof(players));
             this.dictionary = dictionary;
+            seats = players.ToArray();
             var random = new System.Random(seed);
             deck = Enumerable.Range(0, 3).SelectMany(_ => Kana.BaseLetters).ToList();
             for (var i = deck.Count - 1; i > 0; i--)
@@ -136,11 +168,74 @@ namespace KotobaLink
                 var j = random.Next(i + 1);
                 (deck[i], deck[j]) = (deck[j], deck[i]);
             }
-            for (var i = 0; i < StartingHand; i++)
-                Draw(Hand);
-            for (var i = 0; i < StartingHand; i++)
-                Draw(BotHand);
+            foreach (var seat in seats)
+                for (var i = 0; i < StartingHand; i++)
+                    Draw(seat.Hand);
+            this.firstSeat = Current = Math.Clamp(firstSeat, 0, seats.Length - 1);
             Save();
+        }
+
+        private Match(WordDictionary dictionary, Seat[] seats, int deckCount)
+        {
+            this.dictionary = dictionary;
+            this.seats = seats;
+            deck = new List<char>(new string('?', deckCount));
+        }
+
+        /// <summary>What one seat may know: the board, its own hand, and only the size of every other hand.</summary>
+        public MatchState Capture(int seat) => new()
+        {
+            Seat = seat,
+            Names = seats.Select(s => s.Name).ToArray(),
+            Counts = seats.Select(s => s.Hand.Count).ToArray(),
+            WordCounts = seats.Select(s => s.WordCount).ToArray(),
+            LastWords = seats.Select(s => string.Join(",", s.LastWords)).ToArray(),
+            Longest = seats[seat].LongestWord,
+            Deck = deck.Count,
+            Current = Current,
+            FirstSeat = firstSeat,
+            Over = Over,
+            Winner = Winner,
+            Turns = Turns,
+            Board = Board.Select(pair => new PlacedTile(pair.Value, pair.Key)).ToArray(),
+            Hand = seats[seat].Hand.Select(tile => new PlacedTile(tile, new Cell(-1, -1))).ToArray()
+        };
+
+        /// <summary>Rebuilds a match on another device from <see cref="Capture"/>: its seat is human, the rest remote.</summary>
+        public static Match Restore(WordDictionary dictionary, MatchState state)
+        {
+            var seats = state.Names.Select((name, i) => new Seat(name, i == state.Seat ? SeatKind.Human : SeatKind.Remote)).ToArray();
+            var match = new Match(dictionary, seats, state.Deck);
+            for (var i = 0; i < seats.Length; i++)
+            {
+                seats[i].Hand = i == state.Seat
+                    ? state.Hand.Select(tile => tile.ToTile()).ToList()
+                    // Other hands are hidden; placeholders only keep the counts right.
+                    : Enumerable.Range(0, state.Counts[i]).Select(k => new Tile(-1 - k, '?')).ToList();
+                seats[i].WordCount = state.WordCounts[i];
+                seats[i].LastWords = state.LastWords[i].Length == 0 ? Array.Empty<string>() : state.LastWords[i].Split(',');
+            }
+            seats[state.Seat].LongestWord = state.Longest ?? "";
+            match.Board = state.Board.ToDictionary(tile => tile.Cell, tile => tile.ToTile());
+            match.Current = state.Current;
+            match.firstSeat = state.FirstSeat;
+            match.Over = state.Over;
+            match.Winner = state.Winner;
+            match.Turns = state.Turns;
+            match.Save();
+            return match;
+        }
+
+        /// <summary>The board as it stands, to send as this seat's turn.</summary>
+        public PlacedTile[] Layout() => Board.Select(pair => new PlacedTile(pair.Value, pair.Key)).ToArray();
+
+        /// <summary>A seat whose player left is played by the AI from now on.</summary>
+        public void Substitute(int seat)
+        {
+            if (seats[seat].Kind == SeatKind.Bot)
+                return;
+            seats[seat].Kind = SeatKind.Bot;
+            seats[seat].Name += " (AI)";
         }
 
         private bool Draw(List<Tile> hand)
@@ -308,6 +403,7 @@ namespace KotobaLink
             Board.Any(pair => !savedBoard.TryGetValue(pair.Key, out var tile) ||
                 pair.Value.Id != tile.Id || pair.Value.Letter != tile.Letter);
 
+        // The turn's starting point, for 되돌리기 and for checking what the seat changed.
         private void Save()
         {
             savedHand = new List<Tile>(Hand);
@@ -322,7 +418,8 @@ namespace KotobaLink
             return after.Select(run => run.Word).Where(word => !old.Remove(word)).ToArray();
         }
 
-        public string EndPlayerTurn(bool draw)
+        /// <summary>Ends a human seat's turn: draws a tile, or checks what it placed. Returns an error to show, or null.</summary>
+        public string EndTurn(bool draw)
         {
             if (!CanEdit)
                 return null;
@@ -330,55 +427,135 @@ namespace KotobaLink
             {
                 if (BoardChanged)
                     Reset();
-                if (!Draw(Hand))
-                    emptyPasses++;
-                LastPlayerWords = Array.Empty<string>();
+                Pass();
             }
             else
             {
-                // Like the bot, a player must play at least one tile from the hand to end a turn.
-                if (!BoardChanged || Hand.Count >= savedHand.Count)
-                    return "거치대의 타일을 하나 이상 배치한 뒤 검사해 주세요.";
-                var invalid = Words().FirstOrDefault(word => !dictionary.Contains(word.Word));
-                if (invalid != null)
-                    return "사전에 없는 단어 · " + invalid.Word;
-                emptyPasses = 0;
-                LastPlayerWords = NewWords(ReadWords(savedBoard), Words());
-                PlayerWordCount += LastPlayerWords.Count;
-                foreach (var word in LastPlayerWords)
-                    if (word.Length > LongestWord.Length)
-                        LongestWord = word;
+                var error = Check();
+                if (error != null)
+                    return error;
+                Played(NewWords(ReadWords(savedBoard), Words()));
             }
-
-            Turns++;
-            Save();
-            if (Hand.Count == 0)
-                Result = "Player Win";
-            else
-                WaitingForBot = true;
+            Advance();
             return null;
         }
 
-        public bool EndBotTurn(string[] words)
+        /// <summary>Whether the human seat's board could be submitted now; an error to show, or null.</summary>
+        public string CheckTurn() => CanEdit ? Check() : "지금은 낼 수 없습니다.";
+
+        private string Check()
         {
-            if (!WaitingForBot)
+            // Like the bot, a player must play at least one tile from the hand to end a turn.
+            if (!BoardChanged || Hand.Count >= savedHand.Count)
+                return "거치대의 타일을 하나 이상 배치한 뒤 검사해 주세요.";
+            var invalid = Words().FirstOrDefault(word => !dictionary.Contains(word.Word));
+            return invalid != null ? "사전에 없는 단어 · " + invalid.Word : null;
+        }
+
+        /// <summary>
+        /// Ends a remote seat's turn with the board it arranged on its own device. Every tile must be one that was on
+        /// the board or in that seat's hand, keeping its letter group; returns an error to send back, or null.
+        /// </summary>
+        public string SubmitLayout(IReadOnlyList<PlacedTile> layout, bool draw)
+        {
+            if (Over || Turn.Kind != SeatKind.Remote)
+                return "지금은 낼 수 없습니다.";
+            if (draw)
+            {
+                Pass();
+                Advance();
+                return null;
+            }
+            var owned = savedBoard.Values.Concat(Hand).ToDictionary(tile => tile.Id);
+            var board = new Dictionary<Cell, Tile>();
+            var used = new HashSet<int>();
+            foreach (var placed in layout ?? Array.Empty<PlacedTile>())
+            {
+                var cell = placed.Cell;
+                if (cell.Row < 0 || cell.Row >= Rows || cell.Column < 0 || cell.Column >= Columns ||
+                    !owned.TryGetValue(placed.Id, out var tile) || !used.Add(placed.Id) || board.ContainsKey(cell) ||
+                    placed.Letter == null || placed.Letter.Length != 1 || Kana.Base(placed.Letter[0]) != Kana.Base(tile.Letter))
+                    return "잘못된 배치입니다.";
+                board[cell] = tile.WithLetter(placed.Letter[0]);
+            }
+            if (savedBoard.Values.Any(tile => !used.Contains(tile.Id)))
+                return "판의 타일은 거치대로 되돌릴 수 없습니다.";
+            var (oldBoard, oldHand) = (Board, Hand);
+            Board = board;
+            Hand = oldHand.Where(tile => !used.Contains(tile.Id)).ToList();
+            var error = Check();
+            if (error != null)
+            {
+                (Board, Hand) = (oldBoard, oldHand);
+                return error;
+            }
+            Played(NewWords(ReadWords(savedBoard), Words()));
+            Advance();
+            return null;
+        }
+
+        /// <summary>
+        /// Ends a bot or remote seat's turn with the full list of words it wants on the board, or null to draw.
+        /// Returns whether the words were played; a move that does not fit the rules draws instead.
+        /// </summary>
+        public bool PlayWords(string[] words)
+        {
+            if (Over || Turn.Kind == SeatKind.Human)
                 return false;
             var before = Words().ToList();
             var played = words != null && TryApplyBotMove(words);
-            LastBotWords = played ? NewWords(before, Words()) : Array.Empty<string>();
-            BotWordCount += LastBotWords.Count;
             if (played)
-                emptyPasses = 0;
-            else if (!Draw(BotHand))
-                emptyPasses++;
-
-            if (BotHand.Count == 0)
-                Result = "AI Win";
-            else if (emptyPasses >= 2)
-                Result = Hand.Count == BotHand.Count ? "Draw" : Hand.Count < BotHand.Count ? "Player Win" : "AI Win";
-            WaitingForBot = false;
-            Save();
+                Played(NewWords(before, Words()));
+            else
+                Pass();
+            Advance();
             return played;
+        }
+
+        private void Played(string[] words)
+        {
+            emptyPasses = 0;
+            Turn.LastWords = words;
+            Turn.WordCount += words.Length;
+            foreach (var word in words)
+                if (word.Length > Turn.LongestWord.Length)
+                    Turn.LongestWord = word;
+        }
+
+        private void Pass()
+        {
+            Turn.LastWords = Array.Empty<string>();
+            if (!Draw(Hand))
+                emptyPasses++;
+        }
+
+        private void Advance()
+        {
+            if (Hand.Count == 0)
+            {
+                Finish(Current);
+                return;
+            }
+            // Nobody could play or draw for a whole round: the fewest tiles wins, and a shared lowest is a draw.
+            if (emptyPasses >= seats.Length)
+            {
+                var fewest = seats.Min(seat => seat.Hand.Count);
+                var leaders = Enumerable.Range(0, seats.Length).Where(i => seats[i].Hand.Count == fewest).ToArray();
+                Finish(leaders.Length == 1 ? leaders[0] : -1);
+                return;
+            }
+            Current = (Current + 1) % seats.Length;
+            if (Current == firstSeat)
+                Turns++;
+            Save();
+        }
+
+        private void Finish(int winner)
+        {
+            Over = true;
+            Winner = winner;
+            Turns++;
+            Save();
         }
 
         private bool TryApplyBotMove(string[] desiredWords)
@@ -401,7 +578,7 @@ namespace KotobaLink
             }
 
             var boardPool = existing.SelectMany(run => run.Tiles).ToList();
-            var botPool = new List<Tile>(BotHand);
+            var botPool = new List<Tile>(Hand);
             var added = new List<Tile[]>();
             foreach (var word in unmatched)
             {
@@ -415,7 +592,7 @@ namespace KotobaLink
                 }
                 added.Add(tiles);
             }
-            if (boardPool.Count != 0 || botPool.Count == BotHand.Count)
+            if (boardPool.Count != 0 || botPool.Count == Hand.Count)
                 return false;
 
             foreach (var tiles in added)
@@ -432,8 +609,7 @@ namespace KotobaLink
                 WriteRun(next, start, tiles);
             }
             Board = next;
-            BotHand.Clear();
-            BotHand.AddRange(botPool);
+            Hand = botPool;
             return true;
         }
 
@@ -522,5 +698,48 @@ namespace KotobaLink
             for (var i = 0; i < tiles.Count; i++)
                 board.Add(new Cell(start.Row, start.Column + i), tiles[i]);
         }
+    }
+
+    /// <summary>One tile and where it sits; row -1 means in a hand. Sent between devices as JSON.</summary>
+    [Serializable]
+    public struct PlacedTile
+    {
+        public int Id;
+        public string Letter;
+        public int Row;
+        public int Column;
+
+        public PlacedTile(Match.Tile tile, Match.Cell cell)
+        {
+            Id = tile.Id;
+            Letter = tile.Letter.ToString();
+            Row = cell.Row;
+            Column = cell.Column;
+        }
+
+        public Match.Cell Cell => new(Row, Column);
+        public Match.Tile ToTile() => new(Id, string.IsNullOrEmpty(Letter) ? '?' : Letter[0]);
+    }
+
+    /// <summary>A match as one seat sees it, from <see cref="Match.Capture"/>.</summary>
+    [Serializable]
+    public sealed class MatchState
+    {
+        public int Seat;
+        public string[] Names;
+        public int[] Counts;
+        public int[] WordCounts;
+        public string[] LastWords;
+        public string Longest;
+        public int Deck;
+        public int Current;
+        public int FirstSeat;
+        public bool Over;
+        public int Winner;
+        public int Turns;
+        public PlacedTile[] Board;
+        public PlacedTile[] Hand;
+        /// <summary>Seconds left in the current turn, filled in by the host when it sends the state.</summary>
+        public float TimeLeft;
     }
 }

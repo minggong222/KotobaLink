@@ -60,6 +60,8 @@ namespace KotobaLink
 
         protected static readonly string[] DifficultyNames = { "쉬움", "보통", "어려움" };
         protected static int Difficulty => Mathf.Clamp(PlayerPrefs.GetInt("difficulty", 1), 0, DifficultyNames.Length - 1);
+        /// <summary>How many AI seats join a new game (1 to 3).</summary>
+        protected static int Opponents => Mathf.Clamp(PlayerPrefs.GetInt("opponents", 1), 1, 3);
         protected static float MusicVolume => PlayerPrefs.GetFloat("music", 0.65f);
         protected static float EffectVolume => PlayerPrefs.GetFloat("effects", 0.8f);
         protected static void ApplyVolume()
@@ -231,32 +233,40 @@ namespace KotobaLink
             Label(Box(panel, name, min, max), value, size, PaperText, alignment);
 
         protected void CloseButton(RectTransform panel) =>
-            Control(Box(panel, "Back", new Vector2(.38f, .065f), new Vector2(.62f, .169f)), "닫기",
+            Control(Box(panel, "Back", new Vector2(.38f, .05f), new Vector2(.62f, .145f)), "닫기",
                 () => Destroy(panel.parent.gameObject));
 
         protected void Settings()
         {
             var panel = Panel("Settings");
-            PaperLabel(panel, "Title", "설정", new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
-            AddVolume(panel, "배경 음악", "music", MusicVolume, .63f);
-            AddVolume(panel, "효과음", "effects", EffectVolume, .46f);
-            PaperLabel(panel, "Difficulty title", "상대 난이도", new Vector2(.2f, .32f), new Vector2(.8f, .39f), 30);
-            for (var i = 0; i < DifficultyNames.Length; i++)
+            PaperLabel(panel, "Title", "설정", new Vector2(.13f, .8f), new Vector2(.87f, .95f), 43);
+            AddVolume(panel, "배경 음악", "music", MusicVolume, .69f);
+            AddVolume(panel, "효과음", "effects", EffectVolume, .555f);
+            Choice(panel, "상대 난이도", .41f, DifficultyNames, Difficulty, "difficulty", 0);
+            // Read when a game starts, so a change made mid-game applies from the next game.
+            Choice(panel, "상대 수 (다음 판부터)", .255f, new[] { "1명", "2명", "3명" }, Opponents - 1, "opponents", 1);
+            CloseButton(panel);
+        }
+
+        // A row of three buttons under a title; the chosen one is shown as the primary (vermilion) button.
+        private void Choice(RectTransform panel, string title, float y, string[] names, int selected, string key, int offset)
+        {
+            PaperLabel(panel, title + " title", title, new Vector2(.2f, y), new Vector2(.8f, y + .065f), 28);
+            for (var i = 0; i < names.Length; i++)
             {
-                var level = i;
+                var value = i + offset;
                 var left = .17f + i * .225f;
-                Control(Box(panel, DifficultyNames[i], new Vector2(left, .205f), new Vector2(left + .21f, .3f)),
-                    DifficultyNames[i], () =>
+                Control(Box(panel, title + " " + names[i], new Vector2(left, y - .085f), new Vector2(left + .21f, y - .01f)),
+                    names[i], () =>
                     {
-                        PlayerPrefs.SetInt("difficulty", level);
+                        PlayerPrefs.SetInt(key, value);
                         PlayerPrefs.Save();
                         Sound(Media.Tile);
-                        // Rebuild the panel so the chosen level shows as selected.
+                        // Rebuild the panel so the choice shows as selected.
                         Destroy(panel.parent.gameObject);
                         Settings();
-                    }, primary: level == Difficulty, fontSize: 22);
+                    }, primary: i == selected, fontSize: 21);
             }
-            CloseButton(panel);
         }
 
         private void AddVolume(RectTransform panel, string title, string key, float value, float y)
