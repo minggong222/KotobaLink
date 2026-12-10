@@ -20,11 +20,20 @@ namespace KotobaLink
         private const float TileSize = 59;
         private static readonly Vector2 TopLeft = new(0, 1);
         private static readonly Color HintGlow = new(1, .84f, .28f);
-        private static readonly Color BotGlow = new(.55f, .86f, 1f);
+        // Every seat has its own color: its header column, its turn, the tiles it is placing and the ones it just
+        // played all share it, so with four players it is always clear who is doing what. Light enough to tint a
+        // tile face and keep the letter readable, and none of them close to the gold hint glow.
+        private static readonly Color[] SeatColors =
+        {
+            new(1f, .6f, .52f),   // vermilion
+            new(.55f, .82f, 1f),  // sky
+            new(.6f, .93f, .62f), // jade
+            new(.82f, .68f, 1f),  // wisteria
+        };
+        private static Color SeatColor(int seat) => SeatColors[Mathf.Clamp(seat, 0, SeatColors.Length - 1)];
         private readonly Dictionary<int, TileView> tiles = new();
         private readonly HashSet<int> hinted = new();
         private readonly HashSet<int> hintBoardIds = new();
-        private readonly HashSet<int> botFresh = new();
         private readonly List<Button> controls = new();
         private readonly CancellationTokenSource lifetime = new();
         private Match match;
@@ -37,6 +46,8 @@ namespace KotobaLink
         private ScrollRect rackScroll;
         private Text status;
         private Text[] seatCounts;
+        private Image[] seatCards;
+        private Image[] seatBars;
         private Text[] seatCaptions;
         private Text deckCount;
         private Text hintCaption;
@@ -66,7 +77,8 @@ namespace KotobaLink
         private bool Guest => online != null && !online.IsHost;
         private bool othersRunning;
         private bool waitingForHost;
-        private readonly List<string> playedBy = new();
+        // Offline against one bot: whether it made a word on its last turn.
+        private bool botPlayed;
         private (int turns, int seat) turnStamp = (-1, -1);
         private float turnStarted;
         private float guestDeadline;
@@ -77,6 +89,11 @@ namespace KotobaLink
         private string sharedLayout;
         private (int turns, int seat) sharedTurn = (-1, -1);
         private Dictionary<Match.Cell, Match.Tile> ShownBoard => preview ?? match.Board;
+        // What the board showed after the last render, so tiles that disappear can fly back to their owner.
+        private Dictionary<int, (Match.Tile tile, Match.Cell cell)> lastShown = new();
+        private RectTransform flyLayer;
+        // Tiles still in the air: their real tile stays invisible, through any re-render, until they land.
+        private readonly HashSet<int> landing = new();
 
         /// <summary>The name to show for a seat: "나" for this device.</summary>
         private string Who(int seat) => seat == Local ? "나" : match.Seats[seat].Name;
@@ -185,6 +202,7 @@ namespace KotobaLink
                 boardContent.localScale = new Vector3(scale, scale, 1);
             if (online != null)
                 UpdateTimer();
+            ShowTurnSeat();
         }
 
         private void CreateHeader()
@@ -206,6 +224,8 @@ namespace KotobaLink
             Skin(counts, "UiPill", 2.4f);
             seatCounts = new Text[match.Seats.Count];
             seatCaptions = new Text[match.Seats.Count];
+            seatCards = new Image[match.Seats.Count];
+            seatBars = new Image[match.Seats.Count];
             for (var i = 0; i < columns; i++)
             {
                 var left = Mathf.Lerp(.035f, .966f, (float)i / columns) + (i > 0 ? .005f : 0);
@@ -216,6 +236,17 @@ namespace KotobaLink
                     break;
                 }
                 seatCounts[i] = Stat(counts, Caption(i), left, right, true, out seatCaptions[i]);
+                // Behind the column, a wash of the seat's color that pulses on its turn, and a bar along the bottom.
+                var card = (RectTransform)seatCounts[i].transform.parent;
+                var wash = Box(card, "Turn wash", new Vector2(.04f, -.12f), new Vector2(.96f, 1.1f));
+                wash.SetAsFirstSibling();
+                seatCards[i] = Image(wash);
+                seatCards[i].color = Color.clear;
+                var bar = Box(card, "Turn bar", new Vector2(.14f, -.2f), new Vector2(.86f, -.2f));
+                bar.sizeDelta = new Vector2(0, 4);
+                seatBars[i] = Image(bar);
+                seatBars[i].color = Color.clear;
+                seatCaptions[i].color = SeatColor(i);
             }
 
             // Stretches between the title and the counts, so wide phones get a wider status line.
@@ -234,6 +265,28 @@ namespace KotobaLink
             timer = DisplayLabel(Box(statusArea, "Turn timer", new Vector2(.78f, .2f), new Vector2(.96f, .9f)), "", 24, Gold,
                 TextAnchor.MiddleRight);
         }
+
+        // The seat whose turn it is: its column's wash breathes in its color and its bar lights up.
+        private void ShowTurnSeat()
+        {
+            if (seatCards == null)
+                return;
+            var pulse = .5f + .5f * Mathf.Sin(Time.unscaledTime * 4);
+            for (var i = 0; i < seatCards.Length; i++)
+            {
+                var active = !match.Over && match.Current == i;
+                var color = SeatColor(i);
+                seatCards[i].color = active ? new Color(color.r, color.g, color.b, Mathf.Lerp(.14f, .32f, pulse)) : Color.clear;
+                seatBars[i].color = active ? color : Color.clear;
+            }
+        }
+
+        // A seat's name written in its color, for the status line.
+        private string Tinted(int seat) => $"<color=#{ColorUtility.ToHtmlStringRGB(SeatColor(seat))}>{Who(seat).Replace("<", "＜")}</color>";
+
+        // The same name for the paper tooltip: the light seat colors would vanish on paper, so a deeper shade.
+        private string OnPaper(int seat) =>
+            $"<color=#{ColorUtility.ToHtmlStringRGB(Color.Lerp(SeatColor(seat), Color.black, .45f))}>{Who(seat).Replace("<", "＜")}</color>";
 
         private string Caption(int seat) => seat == Local ? "내 타일" : Solo && online == null ? "상대 타일" : match.Seats[seat].Name;
 
@@ -331,7 +384,9 @@ namespace KotobaLink
 
         private static Vector2 CellPoint(Match.Cell cell) => new(cell.Column * CellSize + 1, -cell.Row * CellSize - 1);
 
-        private void Render(Dictionary<int, Match.Cell> beforeBot = null, HashSet<int> newTiles = null)
+        /// <param name="from">The seat that moved: its new tiles fly in from its spot in the header and the ones it
+        /// took back fly home. Without it, new tiles just drop into place.</param>
+        private void Render(Dictionary<int, Match.Cell> beforeBot = null, HashSet<int> newTiles = null, int from = -1)
         {
             var rackScrollPosition = rackScroll.horizontalNormalizedPosition;
             foreach (var tile in tiles.Values)
@@ -347,14 +402,32 @@ namespace KotobaLink
                 AddTile(Mine[i], null, rackContent, TopLeft, RackPoint(i, rackColumns), RackTile);
             if (preview != null && (previewSeat != match.Current || match.Over))
                 preview = null;
-            foreach (var pair in ShownBoard)
+            var flying = from >= 0 && from != Local && from < seatCounts.Length;
+            var order = 0;
+            foreach (var pair in ShownBoard.OrderBy(pair => pair.Key.Column).ThenBy(pair => pair.Key.Row))
             {
                 var view = AddTile(pair.Value, pair.Key, boardContent, TopLeft, CellPoint(pair.Key));
                 if (beforeBot != null && beforeBot.TryGetValue(pair.Value.Id, out var old) && !old.Equals(pair.Key))
                     StartCoroutine(Animate((RectTransform)view.transform, CellPoint(old), CellPoint(pair.Key)));
                 else if (newTiles != null && newTiles.Contains(pair.Value.Id))
-                    StartCoroutine(Animate((RectTransform)view.transform, CellPoint(pair.Key) + Vector2.up * 70, CellPoint(pair.Key)));
+                {
+                    if (flying)
+                    {
+                        landing.Add(pair.Value.Id);
+                        Hide(view, true);
+                        StartCoroutine(Fly(pair.Value, from, pair.Key, true, order++ * .07f));
+                    }
+                    else
+                        StartCoroutine(Animate((RectTransform)view.transform, CellPoint(pair.Key) + Vector2.up * 70, CellPoint(pair.Key)));
+                }
             }
+            if (flying)
+            {
+                var shownIds = ShownBoard.Values.Select(tile => tile.Id).ToHashSet();
+                foreach (var gone in lastShown.Values.Where(entry => !shownIds.Contains(entry.tile.Id)))
+                    StartCoroutine(Fly(gone.tile, from, gone.cell, false, order++ * .07f));
+            }
+            lastShown = ShownBoard.ToDictionary(pair => pair.Value.Id, pair => (pair.Value, pair.Key));
             rackScroll.horizontalNormalizedPosition = rackScrollPosition;
             // Tiles someone has laid out but not submitted already count as gone from their hand.
             var saved = match.Board.Values.Select(tile => tile.Id).ToHashSet();
@@ -363,8 +436,7 @@ namespace KotobaLink
             {
                 var count = match.Seats[i].Hand.Count - (preview != null && i == previewSeat ? pending : 0);
                 seatCounts[i].text = Mathf.Max(0, count).ToString();
-                // The seat whose turn it is glows, so a round with several bots is easy to follow.
-                seatCaptions[i].color = !match.Over && match.Current == i ? HintGlow : Ivory;
+                seatCaptions[i].color = SeatColor(i);
                 seatCaptions[i].text = Caption(i);
             }
             deckCount.text = match.DeckCount.ToString();
@@ -406,7 +478,7 @@ namespace KotobaLink
             var added = preview.Values.Select(tile => tile.Id).Where(id => !previous.ContainsKey(id)).ToHashSet();
             if (added.Count > 0)
                 Sound(Media.Tile);
-            Render(previous, added);
+            Render(previous, added, seat);
         }
 
         private TileView AddTile(Match.Tile tile, Match.Cell? cell, RectTransform parent, Vector2 anchor, Vector2 position,
@@ -420,10 +492,69 @@ namespace KotobaLink
             // Tiles another player has placed but not yet submitted glow like a finished move.
             var pending = preview != null && cell.HasValue && !match.Board.Values.Any(placed => placed.Id == tile.Id);
             Color? glow = hinted.Contains(tile.Id) || hintBoardIds.Contains(tile.Id) ? HintGlow
-                : botFresh.Contains(tile.Id) || pending ? BotGlow : null;
+                : pending ? SeatColor(previewSeat) : null;
             view.Bind(this, tile, cell, glow);
             tiles.Add(tile.Id, view);
+            if (cell.HasValue && landing.Contains(tile.Id))
+                Hide(view, true);
             return view;
+        }
+
+        private static void Hide(TileView view, bool hidden)
+        {
+            view.GetComponent<CanvasGroup>().alpha = hidden ? 0 : 1;
+        }
+
+        // A stand-in tile travels between a seat's spot in the header and a board cell, above everything else,
+        // since the board clips whatever lies outside it. Arriving, it grows from small and the real tile shows
+        // once it lands; leaving, it shrinks and fades as it reaches the seat.
+        private IEnumerator Fly(Match.Tile tile, int seat, Match.Cell cell, bool arriving, float delay)
+        {
+            if (flyLayer == null)
+            {
+                flyLayer = Box(Root, "Flying tiles", Vector2.zero, Vector2.one);
+                flyLayer.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+            }
+            flyLayer.SetAsLastSibling();
+            var ghost = Instantiate(TilePrefab, flyLayer, false);
+            ghost.Bind(this, tile, null, SeatColor(seat));
+            var rect = (RectTransform)ghost.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
+            rect.sizeDelta = new Vector2(TileSize, TileSize);
+            // The tile prefab carries a CanvasGroup of its own (dragging dims it).
+            var group = ghost.GetComponent<CanvasGroup>();
+            group.blocksRaycasts = false;
+            group.alpha = 0;
+            var seatRect = seatCounts[seat].rectTransform;
+            var home = seatRect.TransformPoint(seatRect.rect.center);
+            var full = boardContent.lossyScale.x / Mathf.Max(.0001f, flyLayer.lossyScale.x);
+            for (var wait = 0f; wait < delay; wait += Time.unscaledDeltaTime)
+                yield return null;
+            const float duration = .5f;
+            for (var time = 0f; time < duration; time += Time.unscaledDeltaTime)
+            {
+                if (!ghost || !boardContent)
+                {
+                    landing.Remove(tile.Id);
+                    yield break;
+                }
+                // The board may rescale while tiles are in the air, so the cell is looked up every frame.
+                var spot = boardContent.TransformPoint(CellPoint(cell) + new Vector2(TileSize / 2, -TileSize / 2));
+                var t = time / duration;
+                var eased = t * t * (3 - 2 * t);
+                var along = arriving ? eased : 1 - eased;
+                var position = Vector3.Lerp(home, spot, along);
+                // A gentle arc reads better than a straight slide.
+                position += flyLayer.TransformVector(Vector3.up * 60 * Mathf.Sin(Mathf.PI * eased));
+                rect.position = position;
+                rect.localScale = Vector3.one * full * Mathf.Lerp(.45f, 1, along);
+                group.alpha = arriving ? Mathf.Clamp01(t * 4) : Mathf.Clamp01((1 - t) * 3);
+                yield return null;
+            }
+            if (arriving && landing.Remove(tile.Id) && tiles.TryGetValue(tile.Id, out var landed))
+                Hide(landed, false);
+            if (ghost)
+                Destroy(ghost.gameObject);
         }
 
         private static IEnumerator Animate(RectTransform tile, Vector2 from, Vector2 to)
@@ -581,7 +712,8 @@ namespace KotobaLink
         {
             HideTooltip();
             var top = new Vector2(.5f, 1);
-            tooltip = Pin(Safe, "Word tooltip", top, top, new Vector2(-422, -183), new Vector2(422, -39));
+            // Just under the header, so the turn and the seat columns stay in sight while it shows.
+            tooltip = Pin(Safe, "Word tooltip", top, top, new Vector2(-422, -280), new Vector2(422, -136));
             Frame(tooltip, "WashiPanelV3", 4f);
             var label = PaperLabel(tooltip, "Meaning", text, new Vector2(.045f, .09f), new Vector2(.955f, .91f), 25);
             label.resizeTextForBestFit = true;
@@ -643,7 +775,6 @@ namespace KotobaLink
             highlightedWords = null;
             hinted.Clear();
             hintBoardIds.Clear();
-            botFresh.Clear();
             hintCaption.text = "힌트";
         }
 
@@ -801,7 +932,7 @@ namespace KotobaLink
             while (!match.Over && match.Current != Local && match.Turn.Kind == Match.SeatKind.Bot)
             {
                 var seat = match.Turn;
-                status.text = Who(match.Current) + " 차례";
+                status.text = Tinted(match.Current) + " 차례";
                 Render();
                 string[] move;
                 try
@@ -814,17 +945,17 @@ namespace KotobaLink
                 {
                     return;
                 }
+                var mover = match.Current;
                 var previous = match.Board.ToDictionary(pair => pair.Value.Id, pair => pair.Key);
                 var newTiles = seat.Hand.Select(tile => tile.Id).ToHashSet();
                 if (match.PlayWords(move))
                 {
                     Sound(Media.Move);
-                    playedBy.Add(seat.Name);
-                    MarkFresh(seat.LastWords);
+                    botPlayed = true;
                     Collect(seat.LastWords);
                 }
                 TurnEnded();
-                Render(previous, newTiles);
+                Render(previous, newTiles, mover);
                 // A short beat between bots so each move can be seen landing.
                 if (!match.Over && match.Current != Local && match.Turn.Kind == Match.SeatKind.Bot)
                 {
@@ -849,22 +980,14 @@ namespace KotobaLink
             }
             if (match.Current != Local)
             {
-                status.text = Who(match.Current) + " 차례";
+                status.text = Tinted(match.Current) + " 차례";
                 return;
             }
             status.text = online != null ? "내 차례"
-                : Solo ? playedBy.Count > 0 ? "상대가 단어를 만들었습니다. 내 차례" : "상대가 차례를 넘겼습니다. 내 차례"
-                : playedBy.Count > 0 ? string.Join(", ", playedBy) + " 단어 완성 · 내 차례" : "모두 차례를 넘겼습니다. 내 차례";
-            playedBy.Clear();
+                : Solo ? botPlayed ? "상대가 단어를 만들었습니다. 내 차례" : "상대가 차례를 넘겼습니다. 내 차례"
+                : "내 차례";
+            botPlayed = false;
             ShowTurnWords();
-        }
-
-        private void MarkFresh(IEnumerable<string> words)
-        {
-            var pending = words.ToList();
-            foreach (var run in match.Words())
-                if (pending.Remove(run.Word))
-                    botFresh.UnionWith(run.Tiles.Select(tile => tile.Id));
         }
 
         // Host: every finished turn goes out to the guests at once.
@@ -898,13 +1021,12 @@ namespace KotobaLink
             if (mover.LastWords.Count > 0)
             {
                 Sound(Media.Move);
-                MarkFresh(mover.LastWords);
                 Collect(mover.LastWords);
             }
             else if (match.DeckCount < deck)
                 Sound(Media.Tile);
             TurnEnded();
-            Render(previous, newTiles);
+            Render(previous, newTiles, seat);
             await RunOthers();
         }
 
@@ -976,15 +1098,13 @@ namespace KotobaLink
                 if (words.Count > 0)
                 {
                     Sound(Media.Move);
-                    if (mover != Local)
-                        MarkFresh(words);
                     Collect(words);
                 }
                 else if (newTiles.Count == 0)
                     Sound(Media.Tile);
             }
             newTiles.ExceptWith(mine);
-            Render(wasWaiting ? null : previous, wasWaiting ? null : newTiles);
+            Render(wasWaiting ? null : previous, wasWaiting ? null : newTiles, wasWaiting ? -1 : mover);
             AnnounceTurn();
         }
 
@@ -1090,7 +1210,7 @@ namespace KotobaLink
         // Show what every seat made this round, with meanings, so every word is a small lesson.
         private void ShowTurnWords()
         {
-            var lines = match.Seats.SelectMany((seat, i) => seat.LastWords.Select(word => Who(i) + "  " + Describe(word))).ToList();
+            var lines = match.Seats.SelectMany((seat, i) => seat.LastWords.Select(word => OnPaper(i) + "  " + Describe(word))).ToList();
             if (lines.Count > 0)
                 ShowTooltip(string.Join("\n", lines), 5f);
         }
