@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d3eae4137560a914a88f7c914a1ee60b, type: 3}
+  m_Name: KotobaMedia
+  m_EditorClassIdentifier: Assembly-CSharp::KotobaLink.KotobaMedia
+  Artwork:
+  - {fileID: 21300000, guid: d5f843054d0c5a6590e915c928f04be6, type: 3}
+  - {fileID: 21300000, guid: 0c35c13a4d615de883f540c087188dfa, type: 3}
+  - {fileID: 21300000, guid: 14959007df2a515ca2dfb78496b7880e, type: 3}
+  - {fileID: 21300000, guid: 8a8152f3f6bc504e8cd14f892575f4dd, type: 3}
+  - {fileID: 21300000, guid: fa89dc8aa01153e58f35ce45b0ef2e92, type: 3}
+  - {fileID: 21300000, guid: 145182056bcb5043ac58482bf72a8319, type: 3}
+  - {fileID: 21300000, guid: f31b712fb7005d398d49b793ceb58de4, type: 3}
+  - {fileID: 21300000, guid: 7e803dbe32ce56f3baabd2bb9889aad9, type: 3}
+  - {fileID: 21300000, guid: f9d0fec3fe0c5c418fce38e2e4b7dbce, type: 3}
+  - {fileID: 21300000, guid: df1463c45d645a58a3794c0a550070ff, type: 3}
+  - {fileID: 21300000, guid: 0d772879659751e0b85bbce88811aa39, type: 3}
+  - {fileID: 21300000, guid: 0cd7e6d590eb5b32ba21ef8e6704652c, type: 3}
+  - {fileID: 21300000, guid: 0325a0be6b305e97a8ddf66e9f42109f, type: 3}
+  - {fileID: 21300000, guid: 014fd5c2ab7b5e338df1d09766ad7d86, type: 3}
+  - {fileID: 21300000, guid: 4097e59944e8544886732a3ddc40dc56, type: 3}
+  Dictionary: {fileID: 4900000, guid: 21b344818641529088266faf2c566e3a, type: 3}
+  Font: {fileID: 12800000, guid: 525ec8087855aca4d96890ad73b59a77, type: 3}
+  Music: {fileID: 8300000, guid: ca4a14e9a05651fc98ac438986ff7434, type: 3}
+  Tile: {fileID: 8300000, guid: d7fb085d96be5b1c8cd358637fb388a6, type: 3}
+  Move: {fileID: 8300000, guid: 8449440ee8be5f9c9a01eda43c4d8b7b, type: 3}
