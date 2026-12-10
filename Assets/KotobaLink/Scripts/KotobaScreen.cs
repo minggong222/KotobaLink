@@ -1,6 +1,9 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace KotobaLink
@@ -21,10 +24,16 @@ namespace KotobaLink
         protected RectTransform Safe { get; private set; }
         private Rect safeArea;
         private Vector2 screenSize;
+        // Popups opened on this screen, newest last, so the phone's back button closes the top one.
+        private readonly List<GameObject> popups = new();
+        private float lastBack = -10;
+        private GameObject toast;
 
         protected virtual void Awake()
         {
             Root = (RectTransform)transform;
+            // Phones default to 30 frames a second, which makes tile animations stutter.
+            Application.targetFrameRate = 60;
             Safe = Box(Root, "Safe Area", Vector2.zero, Vector2.one);
             UpdateSafeArea();
             effects = gameObject.AddComponent<AudioSource>();
@@ -45,6 +54,67 @@ namespace KotobaLink
         {
             if (safeArea != Screen.safeArea || screenSize != new Vector2(Screen.width, Screen.height))
                 UpdateSafeArea();
+            // Android's back button arrives as Escape.
+            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+                Back();
+        }
+
+        // Back closes the top popup the way its own close button would. With none open, a second press within two
+        // seconds leaves the screen, so a stray tap never throws away a game.
+        private void Back()
+        {
+            popups.RemoveAll(popup => !popup);
+            if (popups.Count > 0)
+            {
+                var buttons = popups[^1].GetComponentsInChildren<Button>();
+                foreach (var name in new[] { "Back", "Leave", "Main menu" })
+                {
+                    var button = buttons.FirstOrDefault(candidate => candidate.name == name && candidate.interactable);
+                    if (button != null)
+                    {
+                        button.onClick.Invoke();
+                        return;
+                    }
+                }
+                return;
+            }
+            if (Time.unscaledTime - lastBack < 2)
+            {
+                OnBack();
+                return;
+            }
+            lastBack = Time.unscaledTime;
+            Toast(BackHint);
+        }
+
+        /// <summary>Shown after the first back press with no popup open.</summary>
+        protected virtual string BackHint => "한 번 더 누르면 종료합니다";
+
+        /// <summary>The second back press: leaves the screen.</summary>
+        protected virtual void OnBack() => Application.Quit();
+
+        // A short note in the middle of the screen (clear of the rack and buttons) that fades on its own.
+        protected void Toast(string text)
+        {
+            if (toast)
+                Destroy(toast);
+            var center = new Vector2(.5f, .5f);
+            var rect = Fixed(Safe, "Toast", center, center, Vector2.zero, new Vector2(560, 64));
+            Image(rect).color = new Color(.02f, .04f, .05f, .85f);
+            Label(Box(rect, "Text", Vector2.zero, Vector2.one), text, 22, Ivory);
+            toast = rect.gameObject;
+            StartCoroutine(FadeToast(rect.gameObject.AddComponent<CanvasGroup>()));
+        }
+
+        private static IEnumerator FadeToast(CanvasGroup group)
+        {
+            for (var time = 0f; time < 2f && group; time += Time.unscaledDeltaTime)
+            {
+                group.alpha = Mathf.Clamp01((2f - time) / .4f);
+                yield return null;
+            }
+            if (group)
+                Destroy(group.gameObject);
         }
 
         private void UpdateSafeArea()
@@ -217,6 +287,7 @@ namespace KotobaLink
         protected RectTransform Panel(string name)
         {
             var overlay = Box(Root, name, Vector2.zero, Vector2.one);
+            popups.Add(overlay.gameObject);
             Image(overlay, raycast: true).color = new Color(0.02f, .04f, .05f, .77f);
             // Fixed size, centred, so popups look the same on wide phones and tablets.
             var center = new Vector2(.5f, .5f);

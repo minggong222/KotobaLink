@@ -101,6 +101,8 @@ namespace KotobaLink
         protected override void Awake()
         {
             base.Awake();
+            // Turns run on a timer, so the screen must not dim and lock in the middle of one.
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
             dictionary = new WordDictionary(Media.Dictionary.text);
             brain = new BotBrain(dictionary);
             online = Online.Instance != null && Online.Instance.Playing ? Online.Instance : null;
@@ -1156,6 +1158,10 @@ namespace KotobaLink
             MenuScreen.NoticeOnReturn(message);
             SceneManager.LoadScene("MainMenu");
         }
+
+        protected override string BackHint => online != null ? "한 번 더 누르면 방에서 나갑니다" : "한 번 더 누르면 메뉴로 나갑니다";
+
+        protected override void OnBack() => LeaveToMenu();
 
         private void LeaveToMenu()
         {

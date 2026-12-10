@@ -17,3 +17,7 @@
 *.suo
 *.user
 *.code-workspace
+
+# Android signing keys: never commit, back them up somewhere safe
+*.keystore
+*.jks

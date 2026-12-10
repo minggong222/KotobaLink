@@ -5,33 +5,32 @@ using UnityEngine;
 
 namespace KotobaLink
 {
+    /// <summary>
+    /// Main/Dictionary.txt, built by tools/dictionary from JMdict: one "word TAB common TAB meaning" line per word.
+    /// Every word is accepted on the board; only common ones are offered by bots and hints.
+    /// </summary>
     public sealed class WordDictionary
     {
-        [Serializable]
-        private sealed class Row
-        {
-            public string Name;
-            public string WordDetail;
-        }
-
-        [Serializable]
-        private sealed class Table
-        {
-            public Row[] rows;
-        }
+        /// <summary>Longest word bots and hints look for; longer ones are still accepted from players.</summary>
+        private const int LongestSuggested = 8;
 
         private readonly Dictionary<string, string> meanings = new(StringComparer.Ordinal);
+        /// <summary>Common words, the ones bots play and hints suggest.</summary>
         public string[] Words { get; }
 
-        public WordDictionary(string json)
+        public WordDictionary(string text)
         {
-            var table = JsonUtility.FromJson<Table>("{\"rows\":" + json.TrimStart('\uFEFF') + "}");
-            foreach (var row in table.rows)
+            var common = new List<string>();
+            foreach (var line in text.TrimStart('\uFEFF').Split('\n'))
             {
-                if (row.Name.Length >= 2)
-                    meanings[row.Name] = row.WordDetail;
+                var fields = line.TrimEnd('\r').Split('\t');
+                if (fields.Length < 3 || fields[0].Length < 2)
+                    continue;
+                meanings[fields[0]] = fields[2];
+                if (fields[1] == "1" && fields[0].Length <= LongestSuggested)
+                    common.Add(fields[0]);
             }
-            Words = meanings.Keys.OrderBy(word => word.Length).ThenBy(word => word, StringComparer.Ordinal).ToArray();
+            Words = common.OrderBy(word => word.Length).ThenBy(word => word, StringComparer.Ordinal).ToArray();
         }
 
         public bool Contains(string word) => meanings.ContainsKey(word);

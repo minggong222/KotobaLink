@@ -12,6 +12,7 @@ namespace KotobaLink
         protected override void Awake()
         {
             base.Awake();
+            Screen.sleepTimeout = SleepTimeout.SystemSetting;
             Background("MenuLandscapeHD", .6f);
             // Pinned to the left edge and the vertical centre, so wide and tall screens only add space around it.
             var left = new Vector2(0, .5f);
