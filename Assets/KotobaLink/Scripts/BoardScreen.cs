@@ -707,17 +707,17 @@ namespace KotobaLink
                 return;
             var meaning = match.MeaningAt(cell.Value);
             if (meaning != null)
-                ShowTooltip(meaning, 3.5f);
+                ShowTooltip(WordDictionary.Lines(meaning), 3.5f);
         }
 
-        private void ShowTooltip(string text, float seconds)
+        private void ShowTooltip(string text, float seconds, TextAnchor alignment = TextAnchor.MiddleCenter)
         {
             HideTooltip();
             var top = new Vector2(.5f, 1);
             // Just under the header, so the turn and the seat columns stay in sight while it shows.
             tooltip = Pin(Safe, "Word tooltip", top, top, new Vector2(-422, -280), new Vector2(422, -136));
             Frame(tooltip, "WashiPanelV3", 4f);
-            var label = PaperLabel(tooltip, "Meaning", text, new Vector2(.045f, .09f), new Vector2(.955f, .91f), 25);
+            var label = PaperLabel(tooltip, "Meaning", text, new Vector2(.045f, .09f), new Vector2(.955f, .91f), 25, alignment);
             label.resizeTextForBestFit = true;
             label.resizeTextMinSize = 15;
             label.resizeTextMaxSize = 25;
@@ -859,11 +859,8 @@ namespace KotobaLink
             highlightedWords = changed.ToArray();
         }
 
-        private string Describe(string word)
-        {
-            var meaning = dictionary.Explain(word);
-            return meaning == word ? word : word + "  ·  " + meaning;
-        }
+        private string DescribeWord(string word, string lead = "", bool inline = false) =>
+            Describe(word, dictionary.Explain(word), lead, inline);
 
         private void ShowHint(string[] words)
         {
@@ -872,8 +869,8 @@ namespace KotobaLink
             var panel = Panel("Hint");
             PaperLabel(panel, "Title", "힌트", new Vector2(.18f, .72f), new Vector2(.82f, .9f), 48);
             var suggestions = PaperLabel(panel, "Suggested words",
-                string.Join("\n", (highlightedWords ?? words).Select(Describe)),
-                new Vector2(.13f, .19f), new Vector2(.87f, .72f), 27);
+                string.Join("\n", (highlightedWords ?? words).Select(word => DescribeWord(word))),
+                new Vector2(.13f, .19f), new Vector2(.87f, .72f), 27, TextAnchor.MiddleLeft);
             suggestions.resizeTextForBestFit = true;
             suggestions.resizeTextMinSize = 17;
             suggestions.resizeTextMaxSize = 27;
@@ -1216,9 +1213,9 @@ namespace KotobaLink
         // Show what every seat made this round, with meanings, so every word is a small lesson.
         private void ShowTurnWords()
         {
-            var lines = match.Seats.SelectMany((seat, i) => seat.LastWords.Select(word => OnPaper(i) + "  " + Describe(word))).ToList();
+            var lines = match.Seats.SelectMany((seat, i) => seat.LastWords.Select(word => OnPaper(i) + "  " + DescribeWord(word, Who(i) + "  "))).ToList();
             if (lines.Count > 0)
-                ShowTooltip(string.Join("\n", lines), 5f);
+                ShowTooltip(string.Join("\n", lines), 5f, TextAnchor.MiddleLeft);
         }
 
         private IEnumerator FinishAfterMoves()
@@ -1246,7 +1243,7 @@ namespace KotobaLink
                     $"  ·  상대 {match.Seats.Count - 1}명  ·  진행한 차례 {match.Turns}",
                     "남은 타일  " + string.Join("  /  ", match.Seats.Select((seat, i) => $"{Who(i)} {seat.Hand.Count}")),
                     "만든 단어  " + string.Join("  /  ", match.Seats.Select((seat, i) => $"{Who(i)} {seat.WordCount}개")),
-                    $"가장 긴 단어  {(Longest.Length > 0 ? Describe(Longest) : "-")}",
+                    $"가장 긴 단어  {(Longest.Length > 0 ? DescribeWord(Longest, inline: true) : "-")}",
                     $"통산 전적  {PlayerPrefs.GetInt("wins")}승 {PlayerPrefs.GetInt("losses")}패 {PlayerPrefs.GetInt("draws")}무"),
                 new Vector2(.12f, .37f), new Vector2(.88f, .74f), 26);
             stats.resizeTextForBestFit = true;

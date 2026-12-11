@@ -35,6 +35,12 @@ namespace KotobaLink
 
         public bool Contains(string word) => meanings.ContainsKey(word);
 
+        /// <summary>The senses of a meaning, which the dictionary separates with "//".</summary>
+        public static string[] Senses(string meaning) => meaning.Split(new[] { "//" }, StringSplitOptions.None);
+
+        /// <summary>A meaning with each sense on its own line.</summary>
+        public static string Lines(string meaning) => string.Join("\n", Senses(meaning));
+
         public string Explain(string word) =>
             meanings.TryGetValue(word, out var meaning) && !string.IsNullOrWhiteSpace(meaning) ? meaning : word;
     }

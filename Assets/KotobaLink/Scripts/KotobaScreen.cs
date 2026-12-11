@@ -299,6 +299,58 @@ namespace KotobaLink
             return panel;
         }
 
+        /// <summary>
+        /// "word  ·  meaning" with each sense on its own line, starting exactly under the first sense.
+        /// <paramref name="lead"/> is plain text shown before the word on the same line, so the senses clear it too.
+        /// For centred text, where an indent cannot line up, <paramref name="inline"/> keeps the senses on one line.
+        /// </summary>
+        protected string Describe(string word, string meaning, string lead = "", bool inline = false)
+        {
+            if (string.IsNullOrWhiteSpace(meaning) || meaning == word)
+                return word;
+            var head = word + "  ·  ";
+            if (inline)
+                return head + string.Join("  /  ", WordDictionary.Senses(meaning));
+            var indent = "\n" + Spaces(Advance(lead + head));
+            return head + string.Join(indent, WordDictionary.Senses(meaning));
+        }
+
+        // Widths measured at one size: Text scales glyphs evenly, so the ratio holds at any size, best fit included.
+        private const int MeasureSize = 64;
+        private static readonly char[] Blanks = { '　', ' ', ' ', ' ' };
+
+        private float Advance(string text)
+        {
+            var font = Media.Font;
+            font.RequestCharactersInTexture(text, MeasureSize);
+            var width = 0f;
+            foreach (var c in text)
+                width += font.GetCharacterInfo(c, out var info, MeasureSize) ? info.advance : MeasureSize * .5f;
+            return width;
+        }
+
+        // Blank characters, widest first, that add up as closely as the font allows to the given width.
+        private string Spaces(float width)
+        {
+            var text = new System.Text.StringBuilder();
+            var smallest = float.MaxValue;
+            foreach (var blank in Blanks)
+            {
+                if (!Media.Font.HasCharacter(blank))
+                    continue;
+                var advance = Advance(blank.ToString());
+                if (advance <= 0)
+                    continue;
+                smallest = advance;
+                var count = (int)(width / advance);
+                text.Append(blank, count);
+                width -= count * advance;
+            }
+            if (smallest < float.MaxValue && width > smallest / 2)
+                text.Append(text.Length > 0 ? text[text.Length - 1] : ' ');
+            return text.ToString();
+        }
+
         protected Text PaperLabel(RectTransform panel, string name, string value, Vector2 min, Vector2 max,
             int size, TextAnchor alignment = TextAnchor.MiddleCenter) =>
             Label(Box(panel, name, min, max), value, size, PaperText, alignment);
@@ -374,13 +426,28 @@ namespace KotobaLink
             Image(viewport, raycast: true).color = Color.clear;
             var content = Box(viewport, "Words", new Vector2(0, 1), Vector2.one);
             content.pivot = new Vector2(.5f, 1);
-            var list = Label(content, entries.Count == 0
-                    ? "아직 모은 단어가 없습니다.\n게임에서 나와 상대가 만든 단어가 뜻과 함께 여기에 쌓입니다."
-                    : string.Join("\n", entries.Select(entry =>
-                        entry.meaning == entry.word ? entry.word : entry.word + "  ·  " + entry.meaning)),
-                24, PaperText, entries.Count == 0 ? TextAnchor.UpperCenter : TextAnchor.UpperLeft);
-            list.lineSpacing = 1.15f;
+            // One row per word with a faint rule between, so a word's senses read as one block.
+            var rows = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            rows.childControlWidth = rows.childControlHeight = true;
+            rows.childForceExpandWidth = true;
+            rows.childForceExpandHeight = false;
+            rows.spacing = 9;
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            if (entries.Count == 0)
+                Label(Box(content, "Empty", Vector2.zero, Vector2.one),
+                    "아직 모은 단어가 없습니다.\n게임에서 나와 상대가 만든 단어가 뜻과 함께 여기에 쌓입니다.",
+                    24, PaperText, TextAnchor.UpperCenter).lineSpacing = 1.15f;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (i > 0)
+                {
+                    var rule = Box(content, "Rule", Vector2.zero, Vector2.one);
+                    Image(rule).color = new Color(PaperText.r, PaperText.g, PaperText.b, .22f);
+                    rule.gameObject.AddComponent<LayoutElement>().minHeight = 1.5f;
+                }
+                Label(Box(content, "Word", Vector2.zero, Vector2.one),
+                    Describe(entries[i].word, entries[i].meaning), 24, PaperText, TextAnchor.UpperLeft).lineSpacing = 1.15f;
+            }
             var scroll = viewport.gameObject.AddComponent<ScrollRect>();
             scroll.viewport = viewport;
             scroll.content = content;
