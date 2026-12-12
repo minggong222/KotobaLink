@@ -42,10 +42,11 @@
 
 ## 로컬 번역 초안
 
-`drafts/draft.tsv`는 게임 사전에 한국어 뜻이 없던 표제어의 자동 번역 초안입니다.
-`drafts/review.tsv`에는 첫 모델의 결과가 형식 검사를 통과하지 못한 뜻의 영어 원문과
-두 모델의 출력이 들어 있습니다. 형식 검사를 통과한 초안에도 오역이 남을 수 있습니다.
-게임에는 `ko/local_reviewed.tsv`에 있는 검수 완료분을 반영합니다.
+`ko/auto_local.tsv`에는 이전에 한국어 뜻이 없었던 표제어의 로컬 자동 번역이 들어 있습니다.
+`ko/local_reviewed.tsv`와 `ko/auto_sample_reviewed.tsv`에는 영어 원문과 대조해
+직접 검수한 표제어가 들어 있습니다.
+`drafts/review.tsv`는 초기 번역 과정에서 형식 검사를 통과하지 못한 뜻과 재시도 결과를
+기록한 파일입니다. 자동 번역에는 오역이나 뜻 누락이 남을 수 있습니다.
 
 재생성에는 `extract.py`로 만든 `entries.json`, 현재 게임 사전, Python의
 `ctranslate2`와 `sentencepiece`, 로컬 QuickMT 모델 파일이 필요합니다.
@@ -60,3 +61,5 @@ CUDA 실행 환경에서는 `--device cuda`를 붙일 수 있습니다.
 [M2M100 CTranslate2 모델](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8)로 다시 번역합니다. 초안은
 [QuickMT 영한 모델](https://huggingface.co/quickmt/quickmt-en-ko)의
 [CTranslate2 INT8 변환본](https://huggingface.co/value-productions/quickmt-en-ko-int8)을 사용합니다.
+일부 뜻은 QuickMT 후보를 다시 생성하거나, 일본어 표기와 영어 뜻을 함께 입력한
+[Qwen3-4B-Instruct-2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507)로 보완했습니다.
