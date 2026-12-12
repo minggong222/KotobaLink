@@ -39,3 +39,24 @@
 단어를 자주 쓰는 순서로 다시 쓴 것입니다).
 
 `no_suggest.txt`: 봇과 힌트가 쓰지 않을 단어(성적·차별적 표현). 플레이어가 놓으면 정답으로 인정됩니다.
+
+## 로컬 번역 초안
+
+`drafts/draft.tsv`는 게임 사전에 한국어 뜻이 없던 표제어의 자동 번역 초안입니다.
+`drafts/review.tsv`에는 첫 모델의 결과가 형식 검사를 통과하지 못한 뜻의 영어 원문과
+두 모델의 출력이 들어 있습니다. 형식 검사를 통과한 초안에도 오역이 남을 수 있습니다.
+게임에는 `ko/local_reviewed.tsv`에 있는 검수 완료분을 반영합니다.
+
+재생성에는 `extract.py`로 만든 `entries.json`, 현재 게임 사전, Python의
+`ctranslate2`와 `sentencepiece`, 로컬 QuickMT 모델 파일이 필요합니다.
+출력 디렉터리에는 중복 번역을 피하고 중단 후 이어서 실행할 수 있는 SQLite 캐시도 생깁니다.
+
+```powershell
+python -B -X utf8 tools/dictionary/translate_local.py <entries.json> Assets/KotobaLink/Main/Dictionary.txt <모델_폴더> <출력_폴더>
+```
+
+CUDA 실행 환경에서는 `--device cuda`를 붙일 수 있습니다.
+`--fallback-model <모델_폴더>`를 지정하면 형식 검사에 실패한 뜻을
+[M2M100 CTranslate2 모델](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8)로 다시 번역합니다. 초안은
+[QuickMT 영한 모델](https://huggingface.co/quickmt/quickmt-en-ko)의
+[CTranslate2 INT8 변환본](https://huggingface.co/value-productions/quickmt-en-ko-int8)을 사용합니다.
