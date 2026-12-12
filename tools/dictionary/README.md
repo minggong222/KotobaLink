@@ -42,7 +42,8 @@
 
 ## 로컬 번역 초안
 
-`ko/auto_local.tsv`에는 이전에 한국어 뜻이 없었던 표제어의 로컬 자동 번역이 들어 있습니다.
+`drafts/auto_local.tsv`에는 이전에 한국어 뜻이 없었던 표제어의 로컬 자동 번역이 들어 있습니다.
+오역이 많아(표본 20개 중 7개 정도) 게임 사전에는 넣지 않습니다. `build.py`는 `ko/`만 읽습니다.
 `ko/local_reviewed.tsv`와 `ko/auto_sample_reviewed.tsv`에는 영어 원문과 대조해
 직접 검수한 표제어가 들어 있습니다.
 `drafts/review.tsv`는 초기 번역 과정에서 형식 검사를 통과하지 못한 뜻과 재시도 결과를

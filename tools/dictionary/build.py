@@ -21,6 +21,25 @@ def to_hiragana(text):
     return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in text)
 
 
+def tidy(meaning):
+    """Drop repeated meanings inside a sense, and senses whose Korean repeats an earlier one."""
+    parts, seen = [], set()
+    for part in meaning.split("//"):
+        spelling, sep, korean = part.partition(" ： ")
+        if sep:
+            items = []
+            for item in korean.split(", "):
+                if item not in items:
+                    items.append(item)
+            korean = ", ".join(items)
+            if korean in seen:
+                continue
+            seen.add(korean)
+            part = f"{spelling} ： {korean}"
+        parts.append(part)
+    return "//".join(parts)
+
+
 def load_korean():
     korean = {}
     for path in sorted(glob.glob(os.path.join(HERE, "ko", "*.tsv"))):
@@ -31,7 +50,7 @@ def load_korean():
             word, sep, meaning = line.partition("\t")
             if not sep or not meaning.strip():
                 raise SystemExit(f"{path}:{number}: expected 'word<TAB>meaning'")
-            korean[word] = meaning.strip()
+            korean[word] = tidy(meaning.strip())
     return korean
 
 
