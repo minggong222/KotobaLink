@@ -14,18 +14,22 @@ namespace KotobaLink
             base.Awake();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
             Background("MenuLandscapeHD", .6f);
+            // Petals from the plum tree, behind the title and buttons.
+            var petals = Box(Root, "Petals", Vector2.zero, Vector2.one);
+            petals.SetSiblingIndex(Safe.GetSiblingIndex());
+            Petals.Create(petals, Media.Sprite("Petal"), 16);
             // Pinned to the left edge and the vertical centre, so wide and tall screens only add space around it.
             var left = new Vector2(0, .5f);
             var title = Pin(Safe, "Title lockup", left, left, new Vector2(218, -101), new Vector2(1040, 196));
-            var mark = Box(title, "Japanese wordmark", new Vector2(0, .68f), new Vector2(.67f, .93f));
+            // The game's seal, the same stamp that marks the result of a match.
+            Seal(title, '言', new Vector2(0, .805f), new Vector2(31, 0), 60, -4);
+            var mark = Pin(title, "Japanese wordmark", new Vector2(0, .68f), new Vector2(.67f, .93f), new Vector2(76, 0), Vector2.zero);
             Label(mark, "ことばリンク", 35, Vermilion, TextAnchor.MiddleLeft).fontStyle = FontStyle.Bold;
             var wordmark = DisplayLabel(Box(title, "Title", new Vector2(0, .18f), new Vector2(1, .76f)),
                 "Kotoba Link", 113, DarkInk, TextAnchor.MiddleLeft);
             wordmark.resizeTextForBestFit = true;
             wordmark.resizeTextMinSize = 65;
             wordmark.resizeTextMaxSize = 113;
-            Image(Fixed(title, "Vermilion rule", new Vector2(0, .09f), new Vector2(0, .5f),
-                Vector2.zero, new Vector2(78, 3))).color = Vermilion;
 
             var buttons = Pin(Safe, "Main menu", left, left, new Vector2(218, -225), new Vector2(1056, -130));
             Control(Box(buttons, "Start", Vector2.zero, new Vector2(.25f, 1)), "시작",
@@ -54,7 +58,7 @@ namespace KotobaLink
         private void Notice(string message)
         {
             var panel = Panel("Notice");
-            PaperLabel(panel, "Title", "알림", new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
+            PanelTitle(panel, "알림");
             PaperLabel(panel, "Message", message, new Vector2(.13f, .3f), new Vector2(.87f, .7f), 28);
             CloseButton(panel);
         }
@@ -63,7 +67,7 @@ namespace KotobaLink
         private void OnlinePanel()
         {
             var panel = Panel("Online");
-            PaperLabel(panel, "Title", "온라인 대전", new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
+            PanelTitle(panel, "온라인 대전");
             PaperLabel(panel, "Name title", "이름", new Vector2(.14f, .62f), new Vector2(.3f, .71f), 27, TextAnchor.MiddleLeft);
             var name = Field(panel, "Name", Online.Nickname, "이름", new Vector2(.3f, .615f), new Vector2(.86f, .715f));
             name.characterLimit = 12;
@@ -116,7 +120,7 @@ namespace KotobaLink
         {
             var panel = Panel("Room");
             roomPanel = panel;
-            PaperLabel(panel, "Title", "대기실", new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
+            PanelTitle(panel, "대기실");
             var code = PaperLabel(panel, "Code", "방 코드  " + (online.Code ?? "-"), new Vector2(.12f, .65f), new Vector2(.88f, .74f), 34);
             code.fontStyle = FontStyle.Bold;
             roomPlayers = PaperLabel(panel, "Players", "", new Vector2(.2f, .3f), new Vector2(.8f, .63f), 28);
@@ -168,7 +172,8 @@ namespace KotobaLink
         {
             var rect = Box(panel, name, min, max);
             var back = Image(rect, raycast: true);
-            back.color = new Color(1, .98f, .93f, .75f);
+            // Opaque, or its own outline shows through and greys the box.
+            back.color = new Color(1, .985f, .94f);
             var outline = rect.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color32(157, 119, 66, 200);
             outline.effectDistance = new Vector2(1.5f, -1.5f);
@@ -193,22 +198,69 @@ namespace KotobaLink
             online.Closed -= RoomClosed;
         }
 
+        // One row per thing the player does. Tiles stand for what is done to tiles, plaques for the button of that name.
         private void Help()
         {
             var panel = Panel("Help");
-            PaperLabel(panel, "Title", "도움말", new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
-            var rules = PaperLabel(panel, "Rules",
-                "거치대의 타일을 보드에 드래그하여 일본어 단어를 만드세요. 예를 들어 あき 또는 おか를 만들 수 있습니다.\n\n" +
-                "타일을 누르면 탁음·반탁음·작은 글자를 고르는 창이 뜹니다. 단어를 길게 누르면 뜻을 볼 수 있습니다.\n\n" +
-                "검사를 누르면 단어를 제출합니다. 거치대의 타일을 하나 이상 써야 하며, 낼 단어가 없으면 타일 뽑기로 차례를 넘기세요.\n\n" +
-                "한 수 취소는 방금 한 조작만, 되돌리기는 이번 차례 전체를 되돌립니다. 정렬은 거치대를 あいう 순으로 정리합니다.\n\n" +
-                "만든 단어는 뜻과 함께 단어장에 모입니다. 상대 난이도와 상대 수는 설정에서 바꿀 수 있습니다.\n\n" +
-                "온라인 대전에서는 방 코드로 친구를 부르거나 빠른 매칭으로 2~4명이 함께 합니다. 차례마다 60초가 주어집니다.\n\n" +
-                "거치대의 타일을 모두 쓰면 승리합니다.",
-                new Vector2(.13f, .2f), new Vector2(.87f, .74f), 25, TextAnchor.MiddleLeft);
-            rules.resizeTextForBestFit = true;
-            rules.resizeTextMinSize = 15;
-            rules.resizeTextMaxSize = 25;
+            PanelTitle(panel, "도움말");
+            var y = .695f;
+            void Row(string sign, bool tiles, string title, string text)
+            {
+                if (tiles)
+                    for (var i = 0; i < sign.Length; i++)
+                    {
+                        var tile = Fixed(panel, "Tile " + sign[i], new Vector2(.185f, y), new Vector2(.5f, .5f),
+                            new Vector2((i - (sign.Length - 1) / 2f) * 52, 0), new Vector2(50, 50));
+                        Image(tile, Media.Sprite("UiTile"));
+                        var kana = Label(Box(tile, "Kana", new Vector2(.06f, .17f), new Vector2(.94f, .95f)), sign[i].ToString(), 28, PaperText);
+                        kana.fontStyle = FontStyle.Bold;
+                        kana.verticalOverflow = VerticalWrapMode.Overflow;
+                    }
+                else
+                {
+                    var plaque = Fixed(panel, "Plaque " + sign, new Vector2(.185f, y), new Vector2(.5f, .5f), Vector2.zero, new Vector2(112, 50));
+                    Skin(plaque, sign == "검사" ? "UiButtonShu" : "UiButtonKuro", 5.2f);
+                    Label(Box(plaque, "Caption", new Vector2(0, .1f), new Vector2(1, .96f)), sign, 19, Ivory).fontStyle = FontStyle.Bold;
+                }
+                var heading = PaperLabel(panel, title, title, new Vector2(.275f, y - .001f), new Vector2(.9f, y + .045f), 23, TextAnchor.MiddleLeft);
+                heading.fontStyle = FontStyle.Bold;
+                heading.verticalOverflow = VerticalWrapMode.Overflow;
+                PaperLabel(panel, title + " text", text, new Vector2(.275f, y - .042f), new Vector2(.93f, y + .002f), 19, TextAnchor.MiddleLeft)
+                    .color = PaperFaint;
+                y -= .09f;
+            }
+
+            Row("あき", true, "단어 만들기", "거치대의 타일을 판으로 끌어 옆으로 이으세요. 모두 쓰면 승리합니다.");
+            Row("はぱ", true, "글자 바꾸기", "타일을 누르면 탁음, 반탁음, 작은 글자를 고를 수 있습니다.");
+            Row("いみ", true, "뜻 보기", "판의 단어를 길게 누르세요. 만든 단어는 단어장에도 모입니다.");
+            Row("검사", false, "단어 내기", "타일을 하나 이상 써서 냅니다. 낼 단어가 없으면 타일을 뽑으세요.");
+            Row("되돌리기", false, "다시 놓기", "이번 차례에 놓은 타일을 모두 거둡니다. 한 수 취소는 하나만 거둡니다.");
+            Row("온라인", false, "함께 하기", "방 코드나 빠른 매칭으로 2~4명이 겨룹니다. 차례마다 60초입니다.");
+            Control(Box(panel, "Back", new Vector2(.28f, .055f), new Vector2(.49f, .15f)), "닫기",
+                () => Destroy(panel.parent.gameObject));
+            Control(Box(panel, "Credits", new Vector2(.51f, .055f), new Vector2(.72f, .15f)), "자료 출처", Credits);
+        }
+
+        // JMdict's licence asks for this notice inside the app.
+        private void Credits()
+        {
+            var panel = Panel("Credits");
+            PanelTitle(panel, "자료 출처");
+            PaperLabel(panel, "Dictionary title", "일본어 단어", new Vector2(.13f, .665f), new Vector2(.87f, .725f), 24, TextAnchor.MiddleLeft)
+                .fontStyle = FontStyle.Bold;
+            PaperLabel(panel, "Dictionary", "단어는 JMdict에서 가져왔고, 한국어 뜻은 JMdict의 영어 뜻을 옮겨 만들었습니다. " +
+                "단어와 뜻은 CC BY-SA 4.0 라이선스를 따릅니다.\n" +
+                "This app uses the JMdict dictionary files. These files are the property of the Electronic Dictionary Research and " +
+                "Development Group, and are used in conformance with the Group's licence (CC BY-SA 4.0).",
+                new Vector2(.13f, .42f), new Vector2(.87f, .665f), 19, TextAnchor.UpperLeft).lineSpacing = 1.05f;
+            Control(Box(panel, "JMdict", new Vector2(.13f, .33f), new Vector2(.37f, .41f)), "JMdict 보기",
+                () => Application.OpenURL("https://www.edrdg.org/jmdict/j_jmdict.html"), fontSize: 20);
+            Control(Box(panel, "Licence", new Vector2(.385f, .33f), new Vector2(.625f, .41f)), "라이선스 보기",
+                () => Application.OpenURL("https://creativecommons.org/licenses/by-sa/4.0/"), fontSize: 20);
+            PaperLabel(panel, "Font title", "글꼴", new Vector2(.13f, .245f), new Vector2(.25f, .305f), 24, TextAnchor.MiddleLeft)
+                .fontStyle = FontStyle.Bold;
+            PaperLabel(panel, "Fonts", "Noto Sans CJK JP, Noto Serif (SIL Open Font License 1.1)", new Vector2(.13f, .195f), new Vector2(.87f, .25f), 19,
+                TextAnchor.MiddleLeft);
             CloseButton(panel);
         }
     }

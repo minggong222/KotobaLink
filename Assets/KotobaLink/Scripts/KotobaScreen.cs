@@ -15,7 +15,11 @@ namespace KotobaLink
         protected static readonly Color Brass = new Color32(159, 119, 72, 255);
         protected static readonly Color DarkInk = new Color32(23, 33, 37, 255);
         protected static readonly Color Vermilion = new Color32(151, 55, 44, 255);
-        private static readonly Color PaperText = new Color32(51, 34, 24, 255);
+        protected static readonly Color PaperText = new Color32(51, 34, 24, 255);
+        /// <summary>Second-level text on paper: still clearly readable, but steps back from the main ink.</summary>
+        protected static readonly Color PaperFaint = new Color32(104, 78, 56, 255);
+        private static readonly Color SealInk = new Color32(176, 46, 35, 255);
+        private static readonly Color SealPaper = new Color32(252, 240, 214, 255);
         private static AudioSource music;
         private AudioSource effects;
 
@@ -100,7 +104,7 @@ namespace KotobaLink
                 Destroy(toast);
             var center = new Vector2(.5f, .5f);
             var rect = Fixed(Safe, "Toast", center, center, Vector2.zero, new Vector2(560, 64));
-            Image(rect).color = new Color(.02f, .04f, .05f, .85f);
+            Skin(rect, "UiPill", 2.4f);
             Label(Box(rect, "Text", Vector2.zero, Vector2.one), text, 22, Ivory);
             toast = rect.gameObject;
             StartCoroutine(FadeToast(rect.gameObject.AddComponent<CanvasGroup>()));
@@ -284,7 +288,8 @@ namespace KotobaLink
             return button;
         }
 
-        protected RectTransform Panel(string name)
+        /// <param name="animate">False when a panel replaces itself, so it changes in place instead of opening again.</param>
+        protected RectTransform Panel(string name, bool animate = true)
         {
             var overlay = Box(Root, name, Vector2.zero, Vector2.one);
             popups.Add(overlay.gameObject);
@@ -292,11 +297,52 @@ namespace KotobaLink
             // Fixed size, centred, so popups look the same on wide phones and tablets.
             var center = new Vector2(.5f, .5f);
             var panel = Fixed(overlay, "Panel", center, center, Vector2.zero, new Vector2(928, 693));
-            Frame(panel, "WashiPanelV3", 2f);
-            var rule = Box(panel, "Header rule", new Vector2(.13f, .76f), new Vector2(.87f, .76f));
-            rule.sizeDelta = new Vector2(0, 2);
-            Image(rule).color = new Color32(157, 119, 66, 160);
+            DropShadow(panel, 46, .75f);
+            var paper = Box(panel, "Paper", Vector2.zero, Vector2.one);
+            Frame(paper, "WashiPanelV3", 2f);
+            // Two lines meeting at a small diamond, like the divider on a printed title page.
+            var ink = new Color32(157, 119, 66, 170);
+            foreach (var (from, to) in new[] { (.13f, .483f), (.517f, .87f) })
+            {
+                var rule = Box(panel, "Header rule", new Vector2(from, .765f), new Vector2(to, .765f));
+                rule.sizeDelta = new Vector2(0, 2);
+                Image(rule).color = ink;
+            }
+            var diamond = Fixed(panel, "Header diamond", new Vector2(.5f, .765f), center, Vector2.zero, new Vector2(10, 10));
+            diamond.localRotation = Quaternion.Euler(0, 0, 45);
+            Image(diamond).color = Vermilion;
+            if (animate)
+                PopIn.Play(overlay.gameObject, panel, .93f);
             return panel;
+        }
+
+        protected Text PanelTitle(RectTransform panel, string title)
+        {
+            var text = PaperLabel(panel, "Title", title, new Vector2(.13f, .79f), new Vector2(.87f, .94f), 42);
+            text.fontStyle = FontStyle.Bold;
+            return text;
+        }
+
+        /// <summary>A soft shadow under a sheet of paper, drawn first so everything on the sheet covers it.</summary>
+        protected void DropShadow(RectTransform sheet, float spread, float strength)
+        {
+            var shadow = Inset(sheet, "Shadow", -spread, -spread);
+            shadow.anchoredPosition += Vector2.down * (spread * .3f);
+            // The blur takes up the sprite's whole border, so draw the border as wide as the shadow reaches in and out.
+            Skin(shadow, "SoftShadow", 26f / spread).color = new Color(.02f, .01f, 0, strength);
+        }
+
+        /// <summary>A vermilion stamp with one character cut out of it.</summary>
+        protected RectTransform Seal(RectTransform parent, char letter, Vector2 anchor, Vector2 position, float size, float tilt)
+        {
+            var seal = Fixed(parent, "Seal", anchor, new Vector2(.5f, .5f), position, new Vector2(size, size));
+            seal.localRotation = Quaternion.Euler(0, 0, tilt);
+            Image(seal, Media.Sprite("Seal")).color = SealInk;
+            var text = Label(Box(seal, "Character", Vector2.zero, Vector2.one), letter.ToString(), Mathf.RoundToInt(size * .62f), SealPaper);
+            text.fontStyle = FontStyle.Bold;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            return seal;
         }
 
         /// <summary>
@@ -309,11 +355,16 @@ namespace KotobaLink
             if (string.IsNullOrWhiteSpace(meaning) || meaning == word)
                 return word;
             var head = word + "  ·  ";
+            var senses = Senses(word, meaning);
             if (inline)
-                return head + string.Join("  /  ", WordDictionary.Senses(meaning));
+                return head + string.Join("  /  ", senses);
             var indent = "\n" + Spaces(Advance(lead + head));
-            return head + string.Join(indent, WordDictionary.Senses(meaning));
+            return head + string.Join(indent, senses);
         }
+
+        // A word written only in kana has itself as its spelling: "いい ： 좋다" next to いい just says it twice.
+        private static IEnumerable<string> Senses(string word, string meaning) => WordDictionary.Senses(meaning)
+            .Select(sense => sense.StartsWith(word + " ： ", StringComparison.Ordinal) ? sense.Substring(word.Length + 3) : sense);
 
         // Widths measured at one size: Text scales glyphs evenly, so the ratio holds at any size, best fit included.
         private const int MeasureSize = 64;
@@ -356,30 +407,38 @@ namespace KotobaLink
             Label(Box(panel, name, min, max), value, size, PaperText, alignment);
 
         protected void CloseButton(RectTransform panel) =>
-            Control(Box(panel, "Back", new Vector2(.38f, .05f), new Vector2(.62f, .145f)), "닫기",
+            Control(Box(panel, "Back", new Vector2(.38f, .055f), new Vector2(.62f, .15f)), "닫기",
                 () => Destroy(panel.parent.gameObject));
 
-        protected void Settings()
+        protected void Settings() => Settings(true);
+
+        private void Settings(bool animate)
         {
-            var panel = Panel("Settings");
-            PaperLabel(panel, "Title", "설정", new Vector2(.13f, .8f), new Vector2(.87f, .95f), 43);
-            AddVolume(panel, "배경 음악", "music", MusicVolume, .69f);
+            var panel = Panel("Settings", animate);
+            PanelTitle(panel, "설정");
+            AddVolume(panel, "배경 음악", "music", MusicVolume, .67f);
             AddVolume(panel, "효과음", "effects", EffectVolume, .555f);
-            Choice(panel, "상대 난이도", .41f, DifficultyNames, Difficulty, "difficulty", 0);
+            Choice(panel, "상대 난이도", .425f, DifficultyNames, Difficulty, "difficulty", 0);
             // Read when a game starts, so a change made mid-game applies from the next game.
-            Choice(panel, "상대 수 (다음 판부터)", .255f, new[] { "1명", "2명", "3명" }, Opponents - 1, "opponents", 1);
+            Choice(panel, "상대 수", .295f, new[] { "1명", "2명", "3명" }, Opponents - 1, "opponents", 1);
+            PaperLabel(panel, "Opponents note", "상대 수는 다음 판부터 바뀝니다.", new Vector2(.37f, .19f), new Vector2(.88f, .24f), 19,
+                TextAnchor.MiddleLeft).color = PaperFaint;
             CloseButton(panel);
         }
 
-        // A row of three buttons under a title; the chosen one is shown as the primary (vermilion) button.
+        // Every setting is one line: its name on the left, its control on the right, centred on y.
+        private void SettingName(RectTransform panel, string title, float y) =>
+            PaperLabel(panel, title + " title", title, new Vector2(.13f, y - .05f), new Vector2(.36f, y + .05f), 27, TextAnchor.MiddleLeft);
+
+        // A row of three buttons; the chosen one is shown as the primary (vermilion) button.
         private void Choice(RectTransform panel, string title, float y, string[] names, int selected, string key, int offset)
         {
-            PaperLabel(panel, title + " title", title, new Vector2(.2f, y), new Vector2(.8f, y + .065f), 28);
+            SettingName(panel, title, y);
             for (var i = 0; i < names.Length; i++)
             {
                 var value = i + offset;
-                var left = .17f + i * .225f;
-                Control(Box(panel, title + " " + names[i], new Vector2(left, y - .085f), new Vector2(left + .21f, y - .01f)),
+                var left = .37f + i * .17f;
+                Control(Box(panel, title + " " + names[i], new Vector2(left, y - .046f), new Vector2(left + .16f, y + .046f)),
                     names[i], () =>
                     {
                         PlayerPrefs.SetInt(key, value);
@@ -387,41 +446,56 @@ namespace KotobaLink
                         Sound(Media.Tile);
                         // Rebuild the panel so the choice shows as selected.
                         Destroy(panel.parent.gameObject);
-                        Settings();
-                    }, primary: i == selected, fontSize: 21);
+                        Settings(false);
+                    }, primary: i == selected, fontSize: 23);
             }
         }
 
+        // A lacquer groove that fills with vermilion up to a game tile used as the handle.
         private void AddVolume(RectTransform panel, string title, string key, float value, float y)
         {
-            PaperLabel(panel, title, title, new Vector2(.2f, y), new Vector2(.8f, y + .08f), 30);
-            var bar = Box(panel, key, new Vector2(.25f, y - .065f), new Vector2(.75f, y - .01f));
-            Image(Box(bar, "Track", new Vector2(0, .38f), new Vector2(1, .62f))).color = new Color(.35f, .23f, .12f);
+            SettingName(panel, title, y);
+            var bar = Box(panel, key, new Vector2(.37f, y - .045f), new Vector2(.77f, y + .045f));
+            // The whole bar takes the touch, not just the thin groove.
+            Image(bar, raycast: true).color = Color.clear;
+            var track = Pin(bar, "Track", new Vector2(0, .5f), new Vector2(1, .5f), new Vector2(-4, -11), new Vector2(4, 9));
+            Skin(track, "UiPill", 9f);
             var area = Box(bar, "Handle area", Vector2.zero, Vector2.one);
-            area.offsetMin = new Vector2(15, 0);
-            area.offsetMax = new Vector2(-15, 0);
-            var handle = Image(Fixed(area, "Handle", Vector2.zero, new Vector2(.5f, .5f), Vector2.zero, new Vector2(35, 32)),
-                Media.Sprite("MapleTileV2"), true);
+            area.offsetMin = new Vector2(22, 0);
+            area.offsetMax = new Vector2(-22, 0);
+            var fillArea = Pin(bar, "Fill area", new Vector2(0, .5f), new Vector2(1, .5f), new Vector2(4, -4), new Vector2(-22, 3));
+            var fill = Box(fillArea, "Fill", Vector2.zero, Vector2.one);
+            Image(fill).color = new Color32(196, 62, 46, 255);
+            var handle = Image(Pin(area, "Handle", Vector2.zero, Vector2.up, new Vector2(-24, 5), new Vector2(24, -9)),
+                Media.Sprite("UiTile"), true);
+            var amount = PaperLabel(panel, title + " amount", "", new Vector2(.785f, y - .05f), new Vector2(.87f, y + .05f), 24,
+                TextAnchor.MiddleRight);
+            amount.horizontalOverflow = HorizontalWrapMode.Overflow;
+            void Show(float volume) => amount.text = Mathf.RoundToInt(volume * 100) + "%";
             var slider = bar.gameObject.AddComponent<Slider>();
             slider.targetGraphic = handle;
+            slider.fillRect = fill;
             slider.handleRect = handle.rectTransform;
             slider.value = value;
+            Show(value);
             slider.onValueChanged.AddListener(newValue =>
             {
                 PlayerPrefs.SetFloat(key, newValue);
+                Show(newValue);
                 ApplyVolume();
                 if (key == "effects")
                     Sound(Media.Tile);
             });
         }
 
+        private const int WordColumn = 190;
+
         protected void WordBookPanel()
         {
             var entries = WordBook.Entries;
             var panel = Panel("Word book");
-            PaperLabel(panel, "Title", entries.Count == 0 ? "단어장" : $"단어장 · {entries.Count}개",
-                new Vector2(.13f, .77f), new Vector2(.87f, .94f), 43);
-            var viewport = Box(panel, "Words viewport", new Vector2(.12f, .2f), new Vector2(.88f, .74f));
+            PanelTitle(panel, entries.Count == 0 ? "단어장" : $"단어장 <size=26>{entries.Count}개</size>");
+            var viewport = Box(panel, "Words viewport", new Vector2(.12f, .19f), new Vector2(.88f, .74f));
             viewport.gameObject.AddComponent<RectMask2D>();
             Image(viewport, raycast: true).color = Color.clear;
             var content = Box(viewport, "Words", new Vector2(0, 1), Vector2.one);
@@ -431,29 +505,59 @@ namespace KotobaLink
             rows.childControlWidth = rows.childControlHeight = true;
             rows.childForceExpandWidth = true;
             rows.childForceExpandHeight = false;
-            rows.spacing = 9;
+            rows.spacing = 10;
             content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             if (entries.Count == 0)
+            {
+                rows.padding.top = 100;
                 Label(Box(content, "Empty", Vector2.zero, Vector2.one),
                     "아직 모은 단어가 없습니다.\n게임에서 나와 상대가 만든 단어가 뜻과 함께 여기에 쌓입니다.",
                     24, PaperText, TextAnchor.UpperCenter).lineSpacing = 1.15f;
-            for (var i = 0; i < entries.Count; i++)
-            {
-                if (i > 0)
-                {
-                    var rule = Box(content, "Rule", Vector2.zero, Vector2.one);
-                    Image(rule).color = new Color(PaperText.r, PaperText.g, PaperText.b, .22f);
-                    rule.gameObject.AddComponent<LayoutElement>().minHeight = 1.5f;
-                }
-                Label(Box(content, "Word", Vector2.zero, Vector2.one),
-                    Describe(entries[i].word, entries[i].meaning), 24, PaperText, TextAnchor.UpperLeft).lineSpacing = 1.15f;
             }
+            // The word itself stands in a column of its own, so the eye can run down the words alone.
+            var shown = 0;
+            void ShowMore()
+            {
+                for (var end = Mathf.Min(shown + 40, entries.Count); shown < end; shown++)
+                {
+                    if (shown > 0)
+                    {
+                        var gap = Box(content, "Gap", Vector2.zero, Vector2.one);
+                        gap.gameObject.AddComponent<LayoutElement>().minHeight = 1.5f;
+                        var rule = Pin(gap, "Rule", Vector2.zero, Vector2.one, new Vector2(-WordColumn, 0), Vector2.zero);
+                        Image(rule).color = new Color(PaperText.r, PaperText.g, PaperText.b, .22f);
+                    }
+                    var (word, meaning) = entries[shown];
+                    var known = !string.IsNullOrWhiteSpace(meaning) && meaning != word;
+                    var row = Box(content, "Word", Vector2.zero, Vector2.one);
+                    var text = Label(row, known ? string.Join("\n", Senses(word, meaning)) : "뜻이 아직 없습니다", 23,
+                        known ? PaperText : PaperFaint, TextAnchor.UpperLeft);
+                    text.lineSpacing = 1.15f;
+                    // Rows are as tall as their meaning; the word hangs beside its first line.
+                    text.gameObject.AddComponent<LayoutElement>().minHeight = 34;
+                    var name = Label(Pin(row, "Kana", Vector2.up, Vector2.up, new Vector2(-WordColumn, -36), new Vector2(-14, 1)), word, 26,
+                        PaperText, TextAnchor.UpperLeft);
+                    name.fontStyle = FontStyle.Bold;
+                    name.resizeTextForBestFit = true;
+                    name.resizeTextMinSize = 13;
+                    name.resizeTextMaxSize = 26;
+                }
+            }
+            if (entries.Count > 0)
+                rows.padding.left = WordColumn;
+            ShowMore();
             var scroll = viewport.gameObject.AddComponent<ScrollRect>();
             scroll.viewport = viewport;
             scroll.content = content;
             scroll.horizontal = false;
             scroll.movementType = ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity = 30;
+            // A full book holds a thousand words; rows are added as the reader nears the end of the ones made so far.
+            scroll.onValueChanged.AddListener(_ =>
+            {
+                if (shown < entries.Count && content.rect.height - content.anchoredPosition.y < viewport.rect.height * 2)
+                    ShowMore();
+            });
             CloseButton(panel);
         }
     }

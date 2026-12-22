@@ -92,6 +92,10 @@ namespace KotobaLink
         // What the board showed after the last render, so tiles that disappear can fly back to their owner.
         private Dictionary<int, (Match.Tile tile, Match.Cell cell)> lastShown = new();
         private RectTransform flyLayer;
+        // Effects still playing, by tile. The tile objects are rebuilt on every render, so each picks its effect up again.
+        private readonly Dictionary<int, (TileEffect effect, float start)> effects = new();
+        private string errorText;
+        private float errorAt = -10;
         // Tiles still in the air: their real tile stays invisible, through any re-render, until they land.
         private readonly HashSet<int> landing = new();
 
@@ -122,6 +126,7 @@ namespace KotobaLink
             Register("Check", "검사", Vector2.right, new Vector2(-312, 119), new Vector2(-136, 200), () => EndTurn(false),
                 primary: true, fontSize: 30);
             Register("Reset", "되돌리기", Vector2.right, new Vector2(-312, 32), new Vector2(-136, 113), ResetTurn);
+            PlayEffect(Mine.Select(tile => tile.Id), TileEffect.Deal, .035f, .15f);
             Render();
             if (Host)
             {
@@ -205,6 +210,7 @@ namespace KotobaLink
             if (online != null)
                 UpdateTimer();
             ShowTurnSeat();
+            ShowError();
         }
 
         private void CreateHeader()
@@ -240,12 +246,12 @@ namespace KotobaLink
                 seatCounts[i] = Stat(counts, Caption(i), left, right, true, out seatCaptions[i]);
                 // Behind the column, a wash of the seat's color that pulses on its turn, and a bar along the bottom.
                 var card = (RectTransform)seatCounts[i].transform.parent;
-                var wash = Box(card, "Turn wash", new Vector2(.04f, -.12f), new Vector2(.96f, 1.1f));
+                var wash = Box(card, "Turn wash", new Vector2(-.1f, -.2f), new Vector2(1.1f, 1.25f));
                 wash.SetAsFirstSibling();
-                seatCards[i] = Image(wash);
+                seatCards[i] = Image(wash, Media.Sprite("SoftGlow"));
                 seatCards[i].color = Color.clear;
-                var bar = Box(card, "Turn bar", new Vector2(.14f, -.2f), new Vector2(.86f, -.2f));
-                bar.sizeDelta = new Vector2(0, 4);
+                var bar = Box(card, "Turn bar", new Vector2(.2f, -.08f), new Vector2(.8f, -.08f));
+                bar.sizeDelta = new Vector2(0, 3);
                 seatBars[i] = Image(bar);
                 seatBars[i].color = Color.clear;
                 seatCaptions[i].color = SeatColor(i);
@@ -278,9 +284,50 @@ namespace KotobaLink
             {
                 var active = !match.Over && match.Current == i;
                 var color = SeatColor(i);
-                seatCards[i].color = active ? new Color(color.r, color.g, color.b, Mathf.Lerp(.14f, .32f, pulse)) : Color.clear;
+                seatCards[i].color = active ? new Color(color.r, color.g, color.b, Mathf.Lerp(.3f, .55f, pulse)) : Color.clear;
                 seatBars[i].color = active ? color : Color.clear;
+                // Its own color would sink into the light behind it.
+                seatCaptions[i].color = active ? Color.white : color;
             }
+        }
+
+        // Why a turn was refused: the status line turns red and shakes, until something else is written there.
+        private void Refuse(string message)
+        {
+            status.text = errorText = message;
+            errorAt = Time.unscaledTime;
+            // Point at the words themselves too, so the player need not hunt for them.
+            foreach (var run in match.Words().Where(run => !dictionary.Contains(run.Word)))
+                PlayEffect(run.Tiles.Select(tile => tile.Id), TileEffect.Refuse);
+        }
+
+        private void ShowError()
+        {
+            var active = status.text == errorText;
+            status.color = active ? new Color(1f, .7f, .6f) : Ivory;
+            var left = active ? Mathf.Clamp01(1 - (Time.unscaledTime - errorAt) / .4f) : 0;
+            status.rectTransform.anchoredPosition = Vector2.right * (Mathf.Sin(left * Mathf.PI * 6) * 9 * left);
+        }
+
+        /// <param name="stagger">Seconds between one tile and the next.</param>
+        private void PlayEffect(IEnumerable<int> ids, TileEffect effect, float stagger = 0, float delay = 0)
+        {
+            var start = Time.unscaledTime + delay;
+            foreach (var id in ids)
+            {
+                effects[id] = (effect, start);
+                if (tiles.TryGetValue(id, out var view))
+                    view.Play(effect, start);
+                start += stagger;
+            }
+        }
+
+        // The words this device just had accepted jump one letter at a time.
+        private void CelebrateWords()
+        {
+            var words = match.Seats[Local].LastWords;
+            PlayEffect(match.Words().Where(run => words.Contains(run.Word)).SelectMany(run => run.Tiles).Select(tile => tile.Id),
+                TileEffect.Hop, .06f);
         }
 
         // A seat's name written in its color, for the status line.
@@ -330,12 +377,15 @@ namespace KotobaLink
             boardViewport.gameObject.AddComponent<RectMask2D>();
             boardContent = Fixed(boardViewport, "Tiles", TopLeft, TopLeft, Vector2.zero,
                 new Vector2(Match.Columns * CellSize, Match.Rows * CellSize));
+            // Faint stitched corners on the felt show where tiles can go.
+            var stitches = Image(Fixed(boardContent, "Cell stitches", TopLeft, TopLeft, Vector2.zero, boardContent.sizeDelta),
+                Media.Sprite("CellStitch"));
+            stitches.type = UnityEngine.UI.Image.Type.Tiled;
+            stitches.color = new Color(.86f, 1, .9f, .2f);
             dropMark = Image(Fixed(boardContent, "Drop mark", TopLeft, TopLeft, Vector2.zero,
-                new Vector2(CellSize - 4, CellSize - 4)));
-            dropMark.color = new Color(1, .89f, .59f, .2f);
-            var outline = dropMark.gameObject.AddComponent<Outline>();
-            outline.effectColor = new Color(1, .89f, .59f, .75f);
-            outline.effectDistance = new Vector2(2, -2);
+                new Vector2(TileSize, TileSize)), Media.Sprite("UiTile"));
+            // A see-through tile already lying where the held one would land.
+            dropMark.color = new Color(1, .92f, .66f, .5f);
             dropMark.gameObject.SetActive(false);
             undo = Control(Pin(area, "Undo", Vector2.right, Vector2.right, new Vector2(-369, 9), new Vector2(-214, 61)), "한 수 취소",
                 UndoMove, fontSize: 19);
@@ -384,7 +434,8 @@ namespace KotobaLink
             return scroll;
         }
 
-        private static Vector2 CellPoint(Match.Cell cell) => new(cell.Column * CellSize + 1, -cell.Row * CellSize - 1);
+        private static Vector2 CellPoint(Match.Cell cell) =>
+            new(cell.Column * CellSize + (CellSize - TileSize) / 2, -cell.Row * CellSize - (CellSize - TileSize) / 2);
 
         /// <param name="from">The seat that moved: its new tiles fly in from its spot in the header and the ones it
         /// took back fly home. Without it, new tiles just drop into place.</param>
@@ -488,8 +539,10 @@ namespace KotobaLink
         {
             var view = Instantiate(TilePrefab, parent, false);
             var rect = (RectTransform)view.transform;
-            rect.anchorMin = rect.anchorMax = rect.pivot = anchor;
-            rect.anchoredPosition = position;
+            rect.anchorMin = rect.anchorMax = anchor;
+            // Positions are a tile's top left corner, but it turns and grows around its middle.
+            rect.pivot = new Vector2(.5f, .5f);
+            rect.anchoredPosition = position + new Vector2(size / 2, -size / 2);
             rect.sizeDelta = new Vector2(size, size);
             // Tiles another player has placed but not yet submitted glow like a finished move.
             var pending = preview != null && cell.HasValue && !match.Board.Values.Any(placed => placed.Id == tile.Id);
@@ -497,6 +550,13 @@ namespace KotobaLink
                 : pending ? SeatColor(previewSeat) : null;
             view.Bind(this, tile, cell, glow);
             tiles.Add(tile.Id, view);
+            if (effects.TryGetValue(tile.Id, out var playing))
+            {
+                if (Time.unscaledTime < playing.start + TileView.Duration(playing.effect))
+                    view.Play(playing.effect, playing.start);
+                else
+                    effects.Remove(tile.Id);
+            }
             if (cell.HasValue && landing.Contains(tile.Id))
                 Hide(view, true);
             return view;
@@ -562,6 +622,10 @@ namespace KotobaLink
         private static IEnumerator Animate(RectTransform tile, Vector2 from, Vector2 to)
         {
             const float duration = .32f;
+            var middle = new Vector2(TileSize / 2, -TileSize / 2);
+            from += middle;
+            to += middle;
+            tile.anchoredPosition = from;
             for (var time = 0f; time < duration && tile; time += Time.unscaledDeltaTime)
             {
                 var t = time / duration;
@@ -586,9 +650,13 @@ namespace KotobaLink
             ghost.Bind(this, tile, null, null);
             var rect = (RectTransform)ghost.transform;
             rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(.5f, .5f);
-            rect.sizeDelta = new Vector2(67, 67);
+            // As big as the tiles on the board, which grow and shrink with it.
+            var size = Mathf.Max(60, TileSize * boardContent.lossyScale.x / Mathf.Max(.0001f, Root.lossyScale.x));
+            rect.sizeDelta = new Vector2(size, size);
+            ghost.Letter.fontSize = Mathf.RoundToInt(ghost.Letter.fontSize * size / TileSize);
             ghost.GetComponent<CanvasGroup>().blocksRaycasts = false;
             UpdateTileDrag(tile, data);
+            DragLift.Play(rect, Media.Sprite("SoftShadow"));
         }
 
         public void UpdateTileDrag(Match.Tile tile, PointerEventData data)
@@ -601,7 +669,7 @@ namespace KotobaLink
                 var show = BoardCellAt(data, out var cell) && !match.Board.ContainsKey(cell);
                 dropMark.gameObject.SetActive(show);
                 if (show)
-                    dropMark.rectTransform.anchoredPosition = CellPoint(cell) + new Vector2(1, -1);
+                    dropMark.rectTransform.anchoredPosition = CellPoint(cell);
             }
         }
 
@@ -638,6 +706,7 @@ namespace KotobaLink
             {
                 ClearHint();
                 Sound(Media.Move);
+                PlayEffect(new[] { tile.Id }, TileEffect.Settle);
                 Render();
             }
         }
@@ -688,10 +757,12 @@ namespace KotobaLink
                         return;
                     ClearHint();
                     Sound(Media.Move);
+                    PlayEffect(new[] { tile.Id }, TileEffect.Settle);
                     Render();
                 });
                 option.gameObject.AddComponent<ButtonFeel>();
             }
+            PopIn.Play(bar.gameObject, bar, .7f);
         }
 
         private void CloseVariants()
@@ -716,11 +787,13 @@ namespace KotobaLink
             var top = new Vector2(.5f, 1);
             // Just under the header, so the turn and the seat columns stay in sight while it shows.
             tooltip = Pin(Safe, "Word tooltip", top, top, new Vector2(-422, -280), new Vector2(422, -136));
-            Frame(tooltip, "WashiPanelV3", 4f);
+            DropShadow(tooltip, 26, .6f);
+            Frame(Box(tooltip, "Paper", Vector2.zero, Vector2.one), "WashiPanelV3", 4f);
             var label = PaperLabel(tooltip, "Meaning", text, new Vector2(.045f, .09f), new Vector2(.955f, .91f), 25, alignment);
             label.resizeTextForBestFit = true;
             label.resizeTextMinSize = 15;
             label.resizeTextMaxSize = 25;
+            PopIn.Play(tooltip.gameObject, tooltip, .94f);
             tooltipRoutine = StartCoroutine(DismissTooltip(seconds));
         }
 
@@ -791,7 +864,7 @@ namespace KotobaLink
             }
             if (match.Words().Any(run => !dictionary.Contains(run.Word)))
             {
-                status.text = "사전에 없는 타일 배치를 먼저 정리해 주세요.";
+                Refuse("사전에 없는 타일 배치를 먼저 정리해 주세요.");
                 return;
             }
             busy = true;
@@ -867,7 +940,7 @@ namespace KotobaLink
             if (words == null)
                 return;
             var panel = Panel("Hint");
-            PaperLabel(panel, "Title", "힌트", new Vector2(.18f, .72f), new Vector2(.82f, .9f), 48);
+            PanelTitle(panel, "힌트");
             var suggestions = PaperLabel(panel, "Suggested words",
                 string.Join("\n", (highlightedWords ?? words).Select(word => DescribeWord(word))),
                 new Vector2(.13f, .19f), new Vector2(.87f, .72f), 27, TextAnchor.MiddleLeft);
@@ -899,16 +972,19 @@ namespace KotobaLink
                 return;
             }
             var previousDeckCount = match.DeckCount;
+            var held = Mine.Select(tile => tile.Id).ToHashSet();
             var error = match.EndTurn(draw);
             if (error != null)
             {
-                status.text = error;
+                Refuse(error);
                 return;
             }
             HideTooltip();
             ClearHint();
             CloseVariants();
             Collect(match.Seats[Local].LastWords);
+            CelebrateWords();
+            PlayEffect(Mine.Select(tile => tile.Id).Where(id => !held.Contains(id)), TileEffect.Deal, .05f);
             TurnEnded();
             Render();
             if (match.Over)
@@ -1052,7 +1128,7 @@ namespace KotobaLink
                 var error = match.CheckTurn();
                 if (error != null)
                 {
-                    status.text = error;
+                    Refuse(error);
                     return;
                 }
             }
@@ -1068,7 +1144,7 @@ namespace KotobaLink
             if (!this)
                 return;
             busy = false;
-            status.text = message;
+            Refuse(message);
             Render();
         }
 
@@ -1103,6 +1179,9 @@ namespace KotobaLink
                     Sound(Media.Tile);
             }
             newTiles.ExceptWith(mine);
+            if (!wasWaiting && mover == Local && mover != match.Current)
+                CelebrateWords();
+            PlayEffect(Mine.Select(tile => tile.Id).Where(id => !mine.Contains(id)), TileEffect.Deal, .05f);
             Render(wasWaiting ? null : previous, wasWaiting ? null : newTiles, wasWaiting ? -1 : mover);
             AnnounceTurn();
         }
@@ -1145,6 +1224,9 @@ namespace KotobaLink
             var seconds = Mathf.Max(0, Mathf.CeilToInt(left));
             timer.text = match.Turn.Kind == Match.SeatKind.Bot ? "" : seconds + "초";
             timer.color = seconds <= 10 ? new Color(1f, .55f, .45f) : Gold;
+            // The last ten seconds beat once each.
+            var beat = seconds <= 10 && left > 0 ? 1 + .16f * Mathf.Pow(left - Mathf.Floor(left), 4) : 1;
+            timer.transform.localScale = new Vector3(beat, beat, 1);
         }
 
         private void OnConnectionClosed(string message)
@@ -1237,25 +1319,56 @@ namespace KotobaLink
             }
 
             var panel = Panel("Result");
-            PaperLabel(panel, "Result title", title, new Vector2(.18f, .77f), new Vector2(.82f, .94f), 60);
-            var stats = PaperLabel(panel, "Stats", string.Join("\n",
-                    (online != null ? "온라인 대전" : $"난이도 {DifficultyNames[Difficulty]}") +
-                    $"  ·  상대 {match.Seats.Count - 1}명  ·  진행한 차례 {match.Turns}",
-                    "남은 타일  " + string.Join("  /  ", match.Seats.Select((seat, i) => $"{Who(i)} {seat.Hand.Count}")),
-                    "만든 단어  " + string.Join("  /  ", match.Seats.Select((seat, i) => $"{Who(i)} {seat.WordCount}개")),
-                    $"가장 긴 단어  {(Longest.Length > 0 ? DescribeWord(Longest, inline: true) : "-")}",
-                    $"통산 전적  {PlayerPrefs.GetInt("wins")}승 {PlayerPrefs.GetInt("losses")}패 {PlayerPrefs.GetInt("draws")}무"),
-                new Vector2(.12f, .37f), new Vector2(.88f, .74f), 26);
-            stats.resizeTextForBestFit = true;
-            stats.resizeTextMinSize = 16;
-            stats.resizeTextMaxSize = 26;
-            stats.lineSpacing = 1.2f;
+            PanelTitle(panel, title).fontSize = 54;
+            if (match.Winner == Local)
+            {
+                // Petals fall behind the paper after a win.
+                var petals = Box(panel.parent, "Petals", Vector2.zero, Vector2.one);
+                petals.SetAsFirstSibling();
+                Petals.Create(petals, Media.Sprite("Petal"), 34);
+            }
+            StampDown.Play(Seal(panel, match.Winner == Local ? '勝' : match.Winner < 0 ? '分' : '敗',
+                new Vector2(.83f, .845f), Vector2.zero, 148, 9), panel, () => Sound(Media.Tile));
+
+            // One line per seat under the two things that decide a match.
+            var y = .7f;
+            void Line(string name, string left, string made, int size, Color color, bool bold)
+            {
+                foreach (var (text, from, to, alignment) in new[]
+                {
+                    (name, .16f, .5f, TextAnchor.MiddleLeft), (left, .5f, .66f, TextAnchor.MiddleCenter), (made, .68f, .84f, TextAnchor.MiddleCenter)
+                })
+                {
+                    var cell = PaperLabel(panel, "Cell", text, new Vector2(from, y - .03f), new Vector2(to, y + .03f), size, alignment);
+                    cell.color = color;
+                    cell.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+                }
+            }
+            Line("", "남은 타일", "만든 단어", 20, PaperFaint, false);
+            for (var i = 0; i < match.Seats.Count; i++)
+            {
+                y -= match.Seats.Count > 2 ? .063f : .08f;
+                var seat = match.Seats[i];
+                Line(Who(i).Replace("<", "＜"), seat.Hand.Count + "개", seat.WordCount + "개", 27, i == match.Winner ? Vermilion : PaperText, i == match.Winner);
+            }
+            var rule = Box(panel, "Rule", new Vector2(.16f, y - .043f), new Vector2(.84f, y - .043f));
+            rule.sizeDelta = new Vector2(0, 1.5f);
+            Image(rule).color = new Color(PaperText.r, PaperText.g, PaperText.b, .22f);
+            y -= .09f;
+            var longest = PaperLabel(panel, "Longest", "내 가장 긴 단어   " + (Longest.Length > 0 ? DescribeWord(Longest, inline: true) : "없음"),
+                new Vector2(.16f, y - .035f), new Vector2(.84f, y + .035f), 24, TextAnchor.MiddleLeft);
+            longest.resizeTextForBestFit = true;
+            longest.resizeTextMinSize = 16;
+            longest.resizeTextMaxSize = 24;
+            PaperLabel(panel, "Record", $"{(online != null ? "온라인 대전" : "난이도 " + DifficultyNames[Difficulty])}, {match.Turns}차례 진행      " +
+                $"통산 {PlayerPrefs.GetInt("wins")}승 {PlayerPrefs.GetInt("losses")}패 {PlayerPrefs.GetInt("draws")}무",
+                new Vector2(.16f, y - .095f), new Vector2(.84f, y - .04f), 21, TextAnchor.MiddleLeft).color = PaperFaint;
             // Online rooms close after one game; a new one starts from the menu.
-            Control(Box(panel, "Restart", new Vector2(.12f, .2f), new Vector2(.38f, .32f)), online != null ? "새 방 찾기" : "다시 하기",
+            Control(Box(panel, "Restart", new Vector2(.12f, .08f), new Vector2(.38f, .195f)), online != null ? "새 방 찾기" : "다시 하기",
                 online != null ? LeaveToMenu : () => SceneManager.LoadScene("Game"), primary: true);
-            Control(Box(panel, "Word book", new Vector2(.40f, .2f), new Vector2(.60f, .32f)), "단어장",
+            Control(Box(panel, "Word book", new Vector2(.40f, .08f), new Vector2(.60f, .195f)), "단어장",
                 WordBookPanel);
-            Control(Box(panel, "Main menu", new Vector2(.62f, .2f), new Vector2(.88f, .32f)), "메인 메뉴", LeaveToMenu);
+            Control(Box(panel, "Main menu", new Vector2(.62f, .08f), new Vector2(.88f, .195f)), "메인 메뉴", LeaveToMenu);
         }
 
         private string Longest => match.Seats[Local].LongestWord;

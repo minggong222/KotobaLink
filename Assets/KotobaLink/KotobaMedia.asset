@@ -47,6 +47,11 @@ MonoBehaviour:
   - {fileID: 21300000, guid: 498e0724401e4da792e19ac4d2229b0b, type: 3}
   - {fileID: 21300000, guid: ef919c4d0fcd4efea94ca99d373007cd, type: 3}
   - {fileID: 21300000, guid: 840077b5d1b944a69bc11a324c2e90de, type: 3}
+  - {fileID: 21300000, guid: ad9e644fcda1411a8f498eea8d9d13b5, type: 3}
+  - {fileID: 21300000, guid: 4fb4b499c48145c184960f0ac8806b02, type: 3}
+  - {fileID: 21300000, guid: 345dbe459c3d4efaa384b84af33830a5, type: 3}
+  - {fileID: 21300000, guid: 9157c07d9ad24234bb19bc0809caf777, type: 3}
+  - {fileID: 21300000, guid: 05020ffa5f374902b20ffb404fba5402, type: 3}
   Dictionary: {fileID: 4900000, guid: 21b344818641529088266faf2c566e3a, type: 3}
   Font: {fileID: 12800000, guid: 525ec8087855aca4d96890ad73b59a77, type: 3}
   DisplayFont: {fileID: 12800000, guid: edc22bbf41db4c5a844aca833282c2f4, type: 3}
