@@ -11,7 +11,7 @@ using UnityEngine.UI;
 
 namespace KotobaLink
 {
-    public sealed class BoardScreen : KotobaScreen
+    public sealed class BoardScreen : KotobaScreen, ITileTable
     {
         private const float CellSize = 64;
         private const float RackSize = 62;
@@ -67,6 +67,12 @@ namespace KotobaLink
         private RectTransform variantPicker;
         public TileView TilePrefab;
 
+        /// <summary>Set before the scene loads: a beginners' game with few tiles and easy words, reached from the lessons.</summary>
+        public static bool Lesson { get; set; }
+        private static string MenuScene => Lesson ? "Learn" : "MainMenu";
+        public bool ShowReadings => Readings == 2 || Lesson && Readings == 1;
+        private int BotCount => Lesson ? 1 : Opponents;
+
         // The seat this device plays: 0 offline and for the online host, the given seat for an online guest.
         private int Local;
         private List<Match.Tile> Mine => match.Seats[Local].Hand;
@@ -108,8 +114,12 @@ namespace KotobaLink
             // Turns run on a timer, so the screen must not dim and lock in the middle of one.
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             dictionary = new WordDictionary(Media.Dictionary.text);
-            brain = new BotBrain(dictionary);
             online = Online.Instance != null && Online.Instance.Playing ? Online.Instance : null;
+            if (online != null)
+                Lesson = false;
+            if (Lesson)
+                dictionary.Teach(BeginnerWords.Parse(Media.BeginnerWords.text));
+            brain = new BotBrain(dictionary);
             CreateMatch();
             Background("BoardCloth");
             // Decorations sit in the screen corners at a fixed size, clear of the buttons on every aspect ratio.
@@ -146,6 +156,9 @@ namespace KotobaLink
             }
             if (online != null)
                 online.Closed += OnConnectionClosed;
+            if (Lesson)
+                ShowTooltip("타일을 판으로 끌어 단어를 만들고 ‘검사’를 누르세요. 모두 쓰면 승리!\n" +
+                    "か를 누르면 が로 바꿀 수 있습니다.\n떠오르는 단어가 없으면 ‘힌트’를 누르세요.", 10f);
         }
 
         private void CreateMatch()
@@ -154,9 +167,9 @@ namespace KotobaLink
             if (online == null)
             {
                 var seats = new List<Match.Seat> { new("나", Match.SeatKind.Human) };
-                for (var i = 1; i <= Opponents; i++)
-                    seats.Add(new Match.Seat(Opponents == 1 ? "상대" : "상대 " + i, Match.SeatKind.Bot));
-                match = new Match(dictionary, seed, seats);
+                for (var i = 1; i <= BotCount; i++)
+                    seats.Add(new Match.Seat(BotCount == 1 ? "상대" : "상대 " + i, Match.SeatKind.Bot));
+                match = Lesson ? Match.Small(dictionary, seed, seats, dictionary.Words) : new Match(dictionary, seed, seats);
                 return;
             }
             if (online.IsHost)
@@ -215,7 +228,7 @@ namespace KotobaLink
 
         private void CreateHeader()
         {
-            Control(Pin(Safe, "Main menu", Vector2.up, Vector2.up, new Vector2(136, -110), new Vector2(240, -50)), "‹ 메뉴",
+            Control(Pin(Safe, "Main menu", Vector2.up, Vector2.up, new Vector2(136, -110), new Vector2(240, -50)), Lesson ? "‹ 첫걸음" : "‹ 메뉴",
                 LeaveToMenu, fontSize: 19);
             Control(Pin(Safe, "Settings", Vector2.up, Vector2.up, new Vector2(250, -110), new Vector2(354, -50)), "설정",
                 Settings, fontSize: 19);
@@ -653,7 +666,7 @@ namespace KotobaLink
             // As big as the tiles on the board, which grow and shrink with it.
             var size = Mathf.Max(60, TileSize * boardContent.lossyScale.x / Mathf.Max(.0001f, Root.lossyScale.x));
             rect.sizeDelta = new Vector2(size, size);
-            ghost.Letter.fontSize = Mathf.RoundToInt(ghost.Letter.fontSize * size / TileSize);
+            ghost.ScaleLetters(size / TileSize);
             ghost.GetComponent<CanvasGroup>().blocksRaycasts = false;
             UpdateTileDrag(tile, data);
             DragLift.Play(rect, Media.Sprite("SoftShadow"));
@@ -748,6 +761,15 @@ namespace KotobaLink
                     letter.ToString(), 38, new Color(.157f, .102f, .063f));
                 label.fontStyle = FontStyle.Bold;
                 label.verticalOverflow = VerticalWrapMode.Overflow;
+                if (ShowReadings)
+                {
+                    label.fontSize = Mathf.RoundToInt(label.fontSize * TileView.ReadingShrink);
+                    label.rectTransform.anchorMin = new Vector2(.06f, TileView.ReadingFoot);
+                    label.rectTransform.anchorMax = new Vector2(.94f, TileView.ReadingTop);
+                    var reading = TileView.AddReading(label);
+                    reading.text = Hangul.Of(letter);
+                    reading.fontSize = 16;
+                }
                 var button = option.gameObject.AddComponent<Button>();
                 button.targetGraphic = face;
                 button.onClick.AddListener(() =>
@@ -772,7 +794,9 @@ namespace KotobaLink
             variantPicker = null;
         }
 
-        public void Inspect(Match.Cell? cell)
+        protected override void SettingsChanged() => Render();
+
+        public void Inspect(Match.Tile tile, Match.Cell? cell)
         {
             if (!cell.HasValue || ghost)
                 return;
@@ -874,7 +898,7 @@ namespace KotobaLink
             var hand = Mine.ToArray();
             try
             {
-                hintWords = await Search(hand, board, 3, false);
+                hintWords = await Search(hand, board, Lesson ? 5 : 3, false);
                 if (!this)
                     return;
                 if (hintWords != null)
@@ -1238,7 +1262,7 @@ namespace KotobaLink
             SceneManager.LoadScene("MainMenu");
         }
 
-        protected override string BackHint => online != null ? "한 번 더 누르면 방에서 나갑니다" : "한 번 더 누르면 메뉴로 나갑니다";
+        protected override string BackHint => online != null ? "한 번 더 누르면 방에서 나갑니다" : "한 번 더 누르면 " + (Lesson ? "첫걸음으로" : "메뉴로") + " 나갑니다";
 
         protected override void OnBack() => LeaveToMenu();
 
@@ -1251,7 +1275,7 @@ namespace KotobaLink
                 online = null;
                 leaving.Close(null);
             }
-            SceneManager.LoadScene("MainMenu");
+            SceneManager.LoadScene(MenuScene);
         }
 
         private void Unsubscribe()
@@ -1275,6 +1299,8 @@ namespace KotobaLink
                 2 => (5, true, 0f),
                 _ => (3, false, 0f)
             };
+            if (Lesson)
+                (maxTiles, preferMore, skip) = (3, false, .55f);
             if (UnityEngine.Random.value < skip)
                 return null;
             try
@@ -1314,7 +1340,11 @@ namespace KotobaLink
             if (!recorded)
             {
                 recorded = true;
-                PlayerPrefs.SetInt(key, PlayerPrefs.GetInt(key) + 1);
+                // Practice games stay out of the overall record.
+                if (Lesson && match.Winner == Local)
+                    LearnProgress.Win();
+                else if (!Lesson)
+                    PlayerPrefs.SetInt(key, PlayerPrefs.GetInt(key) + 1);
                 PlayerPrefs.Save();
             }
 
@@ -1360,7 +1390,7 @@ namespace KotobaLink
             longest.resizeTextForBestFit = true;
             longest.resizeTextMinSize = 16;
             longest.resizeTextMaxSize = 24;
-            PaperLabel(panel, "Record", $"{(online != null ? "온라인 대전" : "난이도 " + DifficultyNames[Difficulty])}, {match.Turns}차례 진행      " +
+            PaperLabel(panel, "Record", Lesson ? $"작은 대국, {match.Turns}차례 진행      지금까지 {LearnProgress.Wins}번 승리" : $"{(online != null ? "온라인 대전" : "난이도 " + DifficultyNames[Difficulty])}, {match.Turns}차례 진행      " +
                 $"통산 {PlayerPrefs.GetInt("wins")}승 {PlayerPrefs.GetInt("losses")}패 {PlayerPrefs.GetInt("draws")}무",
                 new Vector2(.16f, y - .095f), new Vector2(.84f, y - .04f), 21, TextAnchor.MiddleLeft).color = PaperFaint;
             // Online rooms close after one game; a new one starts from the menu.
@@ -1368,7 +1398,7 @@ namespace KotobaLink
                 online != null ? LeaveToMenu : () => SceneManager.LoadScene("Game"), primary: true);
             Control(Box(panel, "Word book", new Vector2(.40f, .08f), new Vector2(.60f, .195f)), "단어장",
                 WordBookPanel);
-            Control(Box(panel, "Main menu", new Vector2(.62f, .08f), new Vector2(.88f, .195f)), "메인 메뉴", LeaveToMenu);
+            Control(Box(panel, "Main menu", new Vector2(.62f, .08f), new Vector2(.88f, .195f)), Lesson ? "첫걸음" : "메인 메뉴", LeaveToMenu);
         }
 
         private string Longest => match.Seats[Local].LongestWord;

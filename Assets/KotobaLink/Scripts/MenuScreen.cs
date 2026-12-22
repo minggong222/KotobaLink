@@ -13,6 +13,7 @@ namespace KotobaLink
         {
             base.Awake();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
+            BoardScreen.Lesson = false;
             Background("MenuLandscapeHD", .6f);
             // Petals from the plum tree, behind the title and buttons.
             var petals = Box(Root, "Petals", Vector2.zero, Vector2.one);
@@ -31,14 +32,24 @@ namespace KotobaLink
             wordmark.resizeTextMinSize = 65;
             wordmark.resizeTextMaxSize = 113;
 
-            var buttons = Pin(Safe, "Main menu", left, left, new Vector2(218, -225), new Vector2(1056, -130));
-            Control(Box(buttons, "Start", Vector2.zero, new Vector2(.25f, 1)), "시작",
+            var buttons = Pin(Safe, "Main menu", left, left, new Vector2(218, -225), new Vector2(1246, -130));
+            Control(Box(buttons, "Start", Vector2.zero, new Vector2(.2f, 1)), "시작",
                 () => SceneManager.LoadScene("Game"), primary: true, fontSize: 34);
-            Control(Box(buttons, "Online", new Vector2(.265f, .09f), new Vector2(.475f, .91f)), "온라인 대전", OnlinePanel, fontSize: 27);
-            Control(Box(buttons, "Help", new Vector2(.49f, .09f), new Vector2(.66f, .91f)), "도움말", Help, fontSize: 27);
-            Control(Box(buttons, "Word book", new Vector2(.675f, .09f), new Vector2(.845f, .91f)), "단어장",
+            Control(Box(buttons, "Learn", new Vector2(.212f, .09f), new Vector2(.386f, .91f)), "첫걸음",
+                () => SceneManager.LoadScene("Learn"), fontSize: 27);
+            Control(Box(buttons, "Online", new Vector2(.398f, .09f), new Vector2(.572f, .91f)), "온라인 대전", OnlinePanel, fontSize: 27);
+            Control(Box(buttons, "Help", new Vector2(.584f, .09f), new Vector2(.714f, .91f)), "도움말", Help, fontSize: 27);
+            Control(Box(buttons, "Word book", new Vector2(.726f, .09f), new Vector2(.857f, .91f)), "단어장",
                 WordBookPanel, fontSize: 27);
-            Control(Box(buttons, "Settings", new Vector2(.86f, .09f), new Vector2(1, .91f)), "설정", Settings, fontSize: 27);
+            Control(Box(buttons, "Settings", new Vector2(.869f, .09f), new Vector2(1, .91f)), "설정", Settings, fontSize: 27);
+            // Something new every day, so it says how today stands.
+            var due = MyWords.Due.Count;
+            var today = DailyWords.Done ? $"오늘의 단어 완료, {DailyWords.Streak}일 연속" : $"오늘의 단어 {DailyWords.Count}개";
+            Control(Pin(Safe, "Daily", left, left, new Vector2(218, -322), new Vector2(634, -242)), due > 0 ? $"{today}, 복습 {due}개" : today, () =>
+            {
+                LearnScreen.OpenDaily = true;
+                SceneManager.LoadScene("Learn");
+            }, fontSize: 25);
             // Back from an online game whose connection ended: say why.
             if (pendingNotice != null)
             {
@@ -230,12 +241,12 @@ namespace KotobaLink
                 y -= .09f;
             }
 
+            Row("첫걸음", false, "처음이라면", "메뉴의 첫걸음에서 글자와 쉬운 단어부터 익히세요. 한글 발음은 설정에서 켭니다.");
             Row("あき", true, "단어 만들기", "거치대의 타일을 판으로 끌어 옆으로 이으세요. 모두 쓰면 승리합니다.");
             Row("はぱ", true, "글자 바꾸기", "타일을 누르면 탁음, 반탁음, 작은 글자를 고를 수 있습니다.");
             Row("いみ", true, "뜻 보기", "판의 단어를 길게 누르세요. 만든 단어는 단어장에도 모입니다.");
             Row("검사", false, "단어 내기", "타일을 하나 이상 써서 냅니다. 낼 단어가 없으면 타일을 뽑으세요.");
             Row("되돌리기", false, "다시 놓기", "이번 차례에 놓은 타일을 모두 거둡니다. 한 수 취소는 하나만 거둡니다.");
-            Row("온라인", false, "함께 하기", "방 코드나 빠른 매칭으로 2~4명이 겨룹니다. 차례마다 60초입니다.");
             Control(Box(panel, "Back", new Vector2(.28f, .055f), new Vector2(.49f, .15f)), "닫기",
                 () => Destroy(panel.parent.gameObject));
             Control(Box(panel, "Credits", new Vector2(.51f, .055f), new Vector2(.72f, .15f)), "자료 출처", Credits);

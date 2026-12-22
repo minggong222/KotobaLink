@@ -53,6 +53,7 @@ MonoBehaviour:
   - {fileID: 21300000, guid: 9157c07d9ad24234bb19bc0809caf777, type: 3}
   - {fileID: 21300000, guid: 05020ffa5f374902b20ffb404fba5402, type: 3}
   Dictionary: {fileID: 4900000, guid: 21b344818641529088266faf2c566e3a, type: 3}
+  BeginnerWords: {fileID: 4900000, guid: 8dc81d8b35ec48d1b62ab22c116c1722, type: 3}
   Font: {fileID: 12800000, guid: 525ec8087855aca4d96890ad73b59a77, type: 3}
   DisplayFont: {fileID: 12800000, guid: edc22bbf41db4c5a844aca833282c2f4, type: 3}
   Music: {fileID: 8300000, guid: ca4a14e9a05651fc98ac438986ff7434, type: 3}

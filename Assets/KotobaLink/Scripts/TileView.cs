@@ -17,12 +17,28 @@ namespace KotobaLink
         Refuse
     }
 
+    /// <summary>The screen a tile lies on, which decides what touching it does.</summary>
+    public interface ITileTable
+    {
+        /// <summary>Whether tiles also show how their letter sounds, in hangul.</summary>
+        bool ShowReadings { get; }
+        void Inspect(Match.Tile tile, Match.Cell? cell);
+        /// <summary>A tap.</summary>
+        void ChooseVariant(Match.Tile tile, Match.Cell? cell, RectTransform source);
+        void BeginTileDrag(Match.Tile tile, PointerEventData data);
+        void UpdateTileDrag(Match.Tile tile, PointerEventData data);
+        void FinishTileDrag(Match.Tile tile, Match.Cell? from, PointerEventData data);
+    }
+
     public sealed class TileView : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerClickHandler,
         IBeginDragHandler, IDragHandler, IEndDragHandler
     {
         public Image Artwork;
         public Text Letter;
-        private BoardScreen screen;
+        private ITileTable screen;
+        private Text reading;
+        private float scale = 1;
+        private int letterSize;
         private Match.Cell? cell;
         private Match.Tile tile;
         private bool held;
@@ -33,13 +49,59 @@ namespace KotobaLink
         private TileEffect effect;
         private float effectStart;
 
-        public void Bind(BoardScreen controller, Match.Tile value, Match.Cell? position, Color? glowColor)
+        public void Bind(ITileTable controller, Match.Tile value, Match.Cell? position, Color? glowColor)
         {
             screen = controller;
             tile = value;
             cell = position;
             glow = glowColor;
             Letter.text = tile.Letter.ToString();
+            Layout();
+        }
+
+        /// <summary>Sizes the lettering for a tile drawn larger or smaller than the prefab.</summary>
+        public void ScaleLetters(float value)
+        {
+            scale = value;
+            Layout();
+        }
+
+        private void Layout()
+        {
+            if (letterSize == 0)
+                letterSize = Letter.fontSize;
+            var shown = screen.ShowReadings;
+            if (shown && !reading)
+                reading = AddReading(Letter);
+            if (reading)
+            {
+                reading.gameObject.SetActive(shown);
+                reading.text = Hangul.Of(tile.Letter);
+                reading.fontSize = Mathf.RoundToInt(14 * scale);
+            }
+            Letter.fontSize = Mathf.RoundToInt(letterSize * scale * (shown ? ReadingShrink : 1));
+            Letter.rectTransform.anchorMin = new Vector2(.06f, shown ? ReadingFoot : .17f);
+            Letter.rectTransform.anchorMax = new Vector2(.94f, shown ? ReadingTop : .95f);
+        }
+
+        /// <summary>How much smaller a letter is drawn, and between which heights, when its sound stands above it.</summary>
+        public const float ReadingShrink = .8f;
+        public const float ReadingFoot = .16f;
+        public const float ReadingTop = .76f;
+
+        /// <summary>A small line for the sound along the top of a tile, where the rack's lip never covers it.</summary>
+        public static Text AddReading(Text letter)
+        {
+            var text = KotobaScreen.Box(letter.transform.parent, "Reading", new Vector2(0, .71f), new Vector2(1, .95f))
+                .gameObject.AddComponent<Text>();
+            text.font = letter.font;
+            text.fontStyle = FontStyle.Bold;
+            text.color = new Color(.56f, .17f, .12f);
+            text.alignment = TextAnchor.MiddleCenter;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+            return text;
         }
 
         private void Update()
@@ -50,7 +112,7 @@ namespace KotobaLink
             if (held && !inspected && Time.unscaledTime - pressedAt >= .5f)
             {
                 inspected = true;
-                screen.Inspect(cell);
+                screen.Inspect(tile, cell);
             }
         }
 
@@ -124,7 +186,7 @@ namespace KotobaLink
         public void OnPointerClick(PointerEventData eventData)
         {
             if (eventData.button == PointerEventData.InputButton.Right)
-                screen.Inspect(cell);
+                screen.Inspect(tile, cell);
             else if (!inspected && pointerId == eventData.pointerId)
                 screen.ChooseVariant(tile, cell, (RectTransform)transform);
         }

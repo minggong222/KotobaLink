@@ -16,7 +16,7 @@ namespace KotobaLink
 
         private readonly Dictionary<string, string> meanings = new(StringComparer.Ordinal);
         /// <summary>Common words, the ones bots play and hints suggest.</summary>
-        public string[] Words { get; }
+        public string[] Words { get; private set; }
 
         public WordDictionary(string text)
         {
@@ -31,6 +31,15 @@ namespace KotobaLink
                     common.Add(fields[0]);
             }
             Words = common.OrderBy(word => word.Length).ThenBy(word => word, StringComparer.Ordinal).ToArray();
+        }
+
+        /// <summary>For a beginners' game: bots and hints use only these words, each with its one plain meaning.</summary>
+        public void Teach(IEnumerable<BeginnerWord> words)
+        {
+            var taught = words.GroupBy(word => word.Word).ToArray();
+            foreach (var word in taught)
+                meanings[word.Key] = string.Join("//", word.Select(sense => sense.Entry));
+            Words = taught.Select(word => word.Key).OrderBy(word => word.Length).ThenBy(word => word, StringComparer.Ordinal).ToArray();
         }
 
         public bool Contains(string word) => meanings.ContainsKey(word);
@@ -80,6 +89,8 @@ namespace KotobaLink
         public const int Rows = 6;
         public const int Columns = 32;
         public const int StartingHand = 14;
+        /// <summary>Tiles each seat starts with in a beginners' game.</summary>
+        public const int SmallHand = 7;
 
         public readonly struct Cell : IEquatable<Cell>
         {
@@ -161,20 +172,53 @@ namespace KotobaLink
         }
 
         public Match(WordDictionary dictionary, int seed, IReadOnlyList<Seat> players, int firstSeat = 0)
+            : this(dictionary, players, firstSeat, FullDeck(new System.Random(seed)), StartingHand)
+        {
+        }
+
+        /// <summary>
+        /// A beginners' game: few tiles, all of them letters of the words given, and a first hand that spells three of
+        /// those words exactly without changing any tile.
+        /// </summary>
+        public static Match Small(WordDictionary dictionary, int seed, IReadOnlyList<Seat> players, IReadOnlyList<string> words)
+        {
+            var random = new System.Random(seed);
+            var mixed = words.Distinct().OrderBy(_ => random.Next()).ToArray();
+            var plain = mixed.Where(word => word.All(letter => Kana.Base(letter) == letter)).ToArray();
+            var opening = plain.Where(word => word.Length == 3).Take(1).Concat(plain.Where(word => word.Length == 2).Take(2)).ToArray();
+            var hand = string.Concat(opening).ToList();
+            var rest = string.Concat(mixed.Except(opening).Take(14)).Select(Kana.Base).ToList();
+            Shuffle(hand, random);
+            Shuffle(rest, random);
+            // Tiles are dealt from the end, the first seat's before anyone else's.
+            return new Match(dictionary, players, 0, rest.Concat(hand).ToList(), SmallHand);
+        }
+
+        private static List<char> FullDeck(System.Random random)
+        {
+            var letters = Enumerable.Range(0, 3).SelectMany(_ => Kana.BaseLetters).ToList();
+            Shuffle(letters, random);
+            return letters;
+        }
+
+        private static void Shuffle(List<char> letters, System.Random random)
+        {
+            for (var i = letters.Count - 1; i > 0; i--)
+            {
+                var j = random.Next(i + 1);
+                (letters[i], letters[j]) = (letters[j], letters[i]);
+            }
+        }
+
+        private Match(WordDictionary dictionary, IReadOnlyList<Seat> players, int firstSeat, List<char> deck, int handSize)
         {
             if (players.Count < 2 || players.Count > 4)
                 throw new ArgumentException("A match needs 2 to 4 seats.", nameof(players));
             this.dictionary = dictionary;
             seats = players.ToArray();
-            var random = new System.Random(seed);
-            deck = Enumerable.Range(0, 3).SelectMany(_ => Kana.BaseLetters).ToList();
-            for (var i = deck.Count - 1; i > 0; i--)
-            {
-                var j = random.Next(i + 1);
-                (deck[i], deck[j]) = (deck[j], deck[i]);
-            }
+            this.deck = deck;
             foreach (var seat in seats)
-                for (var i = 0; i < StartingHand; i++)
+                for (var i = 0; i < handSize; i++)
                     Draw(seat.Hand);
             this.firstSeat = Current = Math.Clamp(firstSeat, 0, seats.Length - 1);
             Save();

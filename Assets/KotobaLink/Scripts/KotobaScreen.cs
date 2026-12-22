@@ -136,6 +136,9 @@ namespace KotobaLink
         protected static int Difficulty => Mathf.Clamp(PlayerPrefs.GetInt("difficulty", 1), 0, DifficultyNames.Length - 1);
         /// <summary>How many AI seats join a new game (1 to 3).</summary>
         protected static int Opponents => Mathf.Clamp(PlayerPrefs.GetInt("opponents", 1), 1, 3);
+        protected static readonly string[] ReadingNames = { "끔", "첫걸음만", "항상" };
+        /// <summary>Where tiles show their sound in hangul: nowhere, in the first-steps lessons, or everywhere.</summary>
+        protected static int Readings => Mathf.Clamp(PlayerPrefs.GetInt("readings", 1), 0, ReadingNames.Length - 1);
         protected static float MusicVolume => PlayerPrefs.GetFloat("music", 0.65f);
         protected static float EffectVolume => PlayerPrefs.GetFloat("effects", 0.8f);
         protected static void ApplyVolume()
@@ -412,16 +415,22 @@ namespace KotobaLink
 
         protected void Settings() => Settings(true);
 
+        /// <summary>A choice in the settings was just changed.</summary>
+        protected virtual void SettingsChanged()
+        {
+        }
+
         private void Settings(bool animate)
         {
             var panel = Panel("Settings", animate);
             PanelTitle(panel, "설정");
-            AddVolume(panel, "배경 음악", "music", MusicVolume, .67f);
-            AddVolume(panel, "효과음", "effects", EffectVolume, .555f);
-            Choice(panel, "상대 난이도", .425f, DifficultyNames, Difficulty, "difficulty", 0);
+            AddVolume(panel, "배경 음악", "music", MusicVolume, .69f);
+            AddVolume(panel, "효과음", "effects", EffectVolume, .59f);
+            Choice(panel, "한글 발음", .485f, ReadingNames, Readings, "readings", 0);
+            Choice(panel, "상대 난이도", .38f, DifficultyNames, Difficulty, "difficulty", 0);
             // Read when a game starts, so a change made mid-game applies from the next game.
-            Choice(panel, "상대 수", .295f, new[] { "1명", "2명", "3명" }, Opponents - 1, "opponents", 1);
-            PaperLabel(panel, "Opponents note", "상대 수는 다음 판부터 바뀝니다.", new Vector2(.37f, .19f), new Vector2(.88f, .24f), 19,
+            Choice(panel, "상대 수", .275f, new[] { "1명", "2명", "3명" }, Opponents - 1, "opponents", 1);
+            PaperLabel(panel, "Opponents note", "상대 수는 다음 판부터 바뀝니다.", new Vector2(.37f, .172f), new Vector2(.88f, .222f), 19,
                 TextAnchor.MiddleLeft).color = PaperFaint;
             CloseButton(panel);
         }
@@ -444,6 +453,7 @@ namespace KotobaLink
                         PlayerPrefs.SetInt(key, value);
                         PlayerPrefs.Save();
                         Sound(Media.Tile);
+                        SettingsChanged();
                         // Rebuild the panel so the choice shows as selected.
                         Destroy(panel.parent.gameObject);
                         Settings(false);
@@ -541,10 +551,27 @@ namespace KotobaLink
                     name.resizeTextForBestFit = true;
                     name.resizeTextMinSize = 13;
                     name.resizeTextMaxSize = 26;
+                    // Puts a word the player wants to learn into their own book, which brings it back for review.
+                    var keep = known ? MyWords.FromDictionary(word, meaning) : null;
+                    if (keep == null)
+                        continue;
+                    var kept = MyWords.Has(word);
+                    Button button = null;
+                    button = Control(Pin(row, "Keep " + word, Vector2.one, Vector2.one, new Vector2(6, -38), new Vector2(84, 0)), kept ? "담음" : "담기", () =>
+                    {
+                        MyWords.Add(keep);
+                        Sound(Media.Tile);
+                        button.interactable = false;
+                        button.GetComponentInChildren<Text>().text = "담음";
+                    }, fontSize: 17);
+                    button.interactable = !kept;
                 }
             }
             if (entries.Count > 0)
+            {
                 rows.padding.left = WordColumn;
+                rows.padding.right = 90;
+            }
             ShowMore();
             var scroll = viewport.gameObject.AddComponent<ScrollRect>();
             scroll.viewport = viewport;
