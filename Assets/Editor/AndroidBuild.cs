@@ -54,15 +54,9 @@ public static class AndroidBuild
         var foreground = Icon("IconForeground");
         var adaptive = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, UnityEditor.Android.AndroidPlatformIconKind.Adaptive);
         foreach (var slot in adaptive)
-            slot.SetTextures(background, foreground);
+            // Background, foreground and, where the slot has one, the single-colour layer for themed icons.
+            slot.SetTextures(slot.maxLayerCount >= 3 ? new[] { background, foreground, foreground } : new[] { background, foreground });
         PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, UnityEditor.Android.AndroidPlatformIconKind.Adaptive, adaptive);
-        foreach (var kind in new[] { UnityEditor.Android.AndroidPlatformIconKind.Round, UnityEditor.Android.AndroidPlatformIconKind.Legacy })
-        {
-            var slots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, kind);
-            foreach (var slot in slots)
-                slot.SetTexture(icon);
-            PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, kind, slots);
-        }
 #endif
     }
 

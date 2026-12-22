@@ -974,13 +974,19 @@ namespace KotobaLink
             CloseButton(panel);
         }
 
-        private Task<string[]> Search(IEnumerable<Match.Tile> hand, IReadOnlyList<Match.WordRun> board,
+        private async Task<string[]> Search(IEnumerable<Match.Tile> hand, IReadOnlyList<Match.WordRun> board,
             int maxTiles, bool preferMore)
         {
             var letters = hand.Select(tile => tile.Letter).ToArray();
             var words = board.Select(run => run.Word).ToArray();
             var token = lifetime.Token;
-            return Task.Run(() => brain.CalculateBestMove(letters, words, maxTiles, preferMore, token), token);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // A browser has no background threads: let the screen draw once, then search on this one.
+            await Awaitable.NextFrameAsync(token);
+            return brain.CalculateBestMove(letters, words, maxTiles, preferMore, token);
+#else
+            return await Task.Run(() => brain.CalculateBestMove(letters, words, maxTiles, preferMore, token), token);
+#endif
         }
 
         private void Collect(IEnumerable<string> words) =>
@@ -1058,7 +1064,7 @@ namespace KotobaLink
                 // A short beat between bots so each move can be seen landing.
                 if (!match.Over && match.Current != Local && match.Turn.Kind == Match.SeatKind.Bot)
                 {
-                    await Task.Delay(700);
+                    await Awaitable.WaitForSecondsAsync(.7f);
                     if (!this)
                         return;
                 }
