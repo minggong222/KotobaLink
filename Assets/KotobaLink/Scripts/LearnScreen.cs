@@ -89,6 +89,7 @@ namespace KotobaLink
 
         public TileView TilePrefab;
         private List<BeginnerWord> words;
+        private List<BeginnerWord> everyday;
         private RectTransform page;
         private Text heading;
         private Text progress;
@@ -124,6 +125,7 @@ namespace KotobaLink
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
             BoardScreen.Lesson = false;
             words = BeginnerWords.Parse(Media.BeginnerWords.text);
+            everyday = EverydayWords.Parse(Media.EverydayWords.text);
             Background("BoardCloth");
             var button = Control(Pin(Safe, "Leave", Vector2.up, Vector2.up, new Vector2(136, -110), new Vector2(240, -50)), "‹ 메뉴",
                 () => back(), fontSize: 19);
@@ -317,7 +319,7 @@ namespace KotobaLink
                 queue.AddRange(order.Take(RoundLength).Select(letter => LetterQuestion(letter, letters)));
             }
             else if (item == Daily)
-                queue.AddRange(DailyWords.Words(words, Media.Dictionary).Select(word => WordQuestion(word, words, false)));
+                queue.AddRange(DailyWords.Words(words, everyday).Select(word => WordQuestion(word, words, false)));
             else if (item == Review)
                 queue.AddRange(MyWords.Due.Take(ReviewLength).Select(entry => WordQuestion(entry.Word, words, false, true)));
             else
@@ -767,7 +769,7 @@ namespace KotobaLink
         private void DailyPage()
         {
             lesson = Daily;
-            var today = DailyWords.Words(words, Media.Dictionary);
+            var today = DailyWords.Words(words, everyday);
             var due = MyWords.Due.Count;
             var streak = DailyWords.Streak;
             var area = Open("오늘의 단어", DailyWords.Done ? $"오늘 완료, {streak}일 연속" : streak > 0 ? $"{streak}일 연속" : "", "‹ 메뉴", () => SceneManager.LoadScene("MainMenu"));

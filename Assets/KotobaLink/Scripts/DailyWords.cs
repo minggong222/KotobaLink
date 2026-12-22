@@ -141,23 +141,28 @@ namespace KotobaLink
         }
 
         /// <summary>Today's words. Picked once a day; a changed count adds or drops words until they are finished.</summary>
-        public static List<BeginnerWord> Words(IReadOnlyList<BeginnerWord> basic, TextAsset dictionary)
+        public static List<BeginnerWord> Words(IReadOnlyList<BeginnerWord> basic, IReadOnlyList<BeginnerWord> everyday)
         {
             var words = PlayerPrefs.GetInt("daily.day", -1) == Today
                 ? PlayerPrefs.GetString("daily.words", "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
                     .Select(line => line.Split('\t')).Where(fields => fields.Length >= 4)
                     .Select(fields => new BeginnerWord("", fields[0], fields[1], fields[2], fields[3])).ToList()
                 : new List<BeginnerWord>();
+            // Words an older version picked from the whole dictionary give way to listed ones, unless they are finished.
+            if (!Done)
+            {
+                var listed = new HashSet<string>(basic.Concat(everyday).Select(word => word.Key));
+                words.RemoveAll(word => !listed.Contains(word.Key));
+            }
             if (words.Count > 0 && (Done || words.Count == Count))
                 return words;
             if (words.Count > Count)
                 words.RemoveRange(Count, words.Count - Count);
             var taken = new HashSet<string>(MyWords.All.Select(entry => entry.Word.Word).Concat(words.Select(word => word.Word)));
-            if (Level == 0)
-                Fill(words, basic, taken);
-            // Also carries on once every basic word has been learned.
-            if (words.Count < Count)
-                Fill(words, General(dictionary.text), taken);
+            // Each level carries on with the other's words once its own have all been learned, and then starts over.
+            Fill(words, Level == 0 ? basic : everyday, taken);
+            Fill(words, Level == 0 ? everyday : basic, taken);
+            Fill(words, Level == 0 ? basic : everyday, new HashSet<string>(words.Select(word => word.Word)));
             PlayerPrefs.SetInt("daily.day", Today);
             PlayerPrefs.SetString("daily.words", string.Join("\n",
                 words.Select(word => string.Join("\t", word.Word, word.Meaning, word.Reading, word.Spelling))));
@@ -175,13 +180,5 @@ namespace KotobaLink
                     words.Add(word);
             }
         }
-
-        // Common words of two to five letters written in kanji, with a single sense, so the short meaning is the right one.
-        private static List<BeginnerWord> General(string text) => text.Split('\n')
-            .Select(line => line.TrimEnd('\r').Split('\t'))
-            .Where(fields => fields.Length >= 3 && fields[1] == "1" && fields[0].Length >= 2 && fields[0].Length <= 5 && !fields[2].Contains("//"))
-            .Select(fields => MyWords.FromDictionary(fields[0], fields[2]))
-            .Where(word => word != null && word.Spelling.Any(letter => letter >= '一' && letter <= '龥'))
-            .ToList();
     }
 }

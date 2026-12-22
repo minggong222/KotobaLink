@@ -82,6 +82,19 @@ namespace KotobaLink
             .ToList();
     }
 
+    /// <summary>
+    /// Main/EverydayWords.txt: "word TAB meaning TAB spelling", the words of an elementary to intermediate course.
+    /// Picked by hand, because the dictionary's common words include many that learners do not need.
+    /// </summary>
+    public static class EverydayWords
+    {
+        public static List<BeginnerWord> Parse(string text) => text.TrimStart('\uFEFF').Split('\n')
+            .Select(line => line.TrimEnd('\r').Split('\t'))
+            .Where(fields => fields.Length >= 3)
+            .Select(fields => new BeginnerWord("", fields[0], fields[1], Hangul.Of(fields[0]), fields[2]))
+            .ToList();
+    }
+
     /// <summary>What the player has done in the first-steps lessons, kept in PlayerPrefs.</summary>
     public static class LearnProgress
     {
