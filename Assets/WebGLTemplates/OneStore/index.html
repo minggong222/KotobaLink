@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>{{{ PRODUCT_NAME }}}</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #231f20; overflow: hidden; touch-action: none; }
+    #stage { position: fixed; inset: 0; box-sizing: border-box; }
+    #unity-canvas { width: 100%; height: 100%; display: block; background: #231f20; outline: none; }
+    #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; color: #e9dfc8; font: 16px sans-serif; background: #231f20; }
+    #bar { width: min(60vw, 320px); height: 6px; border-radius: 3px; background: #4a4144; overflow: hidden; }
+    #fill { width: 0; height: 100%; background: #c8402f; transition: width .2s; }
+  </style>
+</head>
+<body>
+  <div id="stage"><canvas id="unity-canvas" tabindex="-1"></canvas></div>
+  <div id="loading"><div id="bar"><div id="fill"></div></div><div id="note">불러오는 중</div></div>
+  <script type="module">
+    // Inside ONE store's app the page is framed by the store, and its SDK carries loading, pause, back and exit.
+    // Anywhere else the game simply runs on its own.
+    const SDK_URL = "https://h5sdk.onestore.net/lib/v1.2.0/onestore-h5-sdk.min.js";
+    const canvas = document.getElementById("unity-canvas");
+    const loading = document.getElementById("loading");
+    let sdk = null, game = null, gameReady = false, shown = false, silent = false;
+
+    const within = (promise, ms) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
+    const send = (method, value) => {
+      if (!game) return;
+      if (value === undefined) game.SendMessage("WebHost", method); else game.SendMessage("WebHost", method, value);
+    };
+
+    async function connect() {
+      if (window.parent === window) return;
+      try {
+        const store = (await within(import(SDK_URL), 6000)).createSDK();
+        store.on("pause", () => send("Pause"));
+        store.on("resume", event => {
+          if (event && typeof event.ringerSilent === "boolean") send("Silent", event.ringerSilent ? 1 : 0);
+          send("Resume");
+        });
+        store.on("exit", () => send("Save"));
+        // The game closes its own popups first; at the menu a second press asks the store to close it.
+        store.onBackPressed(() => {
+          if (!game || !gameReady) return false;
+          send("Back");
+          return true;
+        });
+        const info = await within(store.initializeAsync(), 8000);
+        if (info.err) return;
+        silent = info.ringerSilent === true;
+        const inset = info.safeArea || {};
+        const stage = document.getElementById("stage");
+        for (const side of ["top", "right", "bottom", "left"])
+          stage.style["padding-" + side] = (inset[side] || 0) + "px";
+        sdk = store;
+      } catch (error) {
+        console.warn("ONE store SDK unavailable, running on its own:", error && (error.reason || error.message));
+      }
+    }
+
+    function progress(part) {
+      document.getElementById("fill").style.width = Math.round(part * 100) + "%";
+      if (sdk) sdk.setLoadingProgress(Math.min(99, Math.round(part * 100)));
+    }
+
+    function show() {
+      if (shown || !game || !gameReady) return;
+      shown = true;
+      loading.remove();
+      if (silent) send("Silent", 1);
+      if (sdk) {
+        sdk.setLoadingProgress(100);
+        sdk.startGameAsync().catch(error => console.error("startGameAsync", error.reason, error.message));
+      }
+    }
+
+    window.kotobaHost = {
+      ready() { gameReady = true; show(); },
+      quit() { if (sdk) sdk.quit(); }
+    };
+
+    await connect();
+    const loader = document.createElement("script");
+    loader.src = "Build/{{{ LOADER_FILENAME }}}";
+    loader.onload = () => {
+      createUnityInstance(canvas, {
+        dataUrl: "Build/{{{ DATA_FILENAME }}}",
+        frameworkUrl: "Build/{{{ FRAMEWORK_FILENAME }}}",
+        codeUrl: "Build/{{{ CODE_FILENAME }}}",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+        // Three times the pixels of a phone screen costs frames and memory for nothing the eye can see here.
+        devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      }, progress).then(instance => {
+        game = instance;
+        show();
+      }).catch(error => {
+        document.getElementById("note").textContent = "게임을 불러오지 못했습니다. 새로고침해 주세요.";
+        console.error(error);
+      });
+    };
+    loader.onerror = () => { document.getElementById("note").textContent = "게임을 불러오지 못했습니다. 새로고침해 주세요."; };
+    document.body.appendChild(loader);
+  </script>
+</body>
+</html>

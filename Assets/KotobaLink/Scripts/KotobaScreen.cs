@@ -65,6 +65,9 @@ namespace KotobaLink
 
         // Back closes the top popup the way its own close button would. With none open, a second press within two
         // seconds leaves the screen, so a stray tap never throws away a game.
+        /// <summary>A back press that arrives from outside the game, such as a web host's back key.</summary>
+        public void BackPressed() => Back();
+
         private void Back()
         {
             popups.RemoveAll(popup => !popup);
@@ -95,7 +98,14 @@ namespace KotobaLink
         protected virtual string BackHint => "한 번 더 누르면 종료합니다";
 
         /// <summary>The second back press: leaves the screen.</summary>
-        protected virtual void OnBack() => Application.Quit();
+        protected virtual void OnBack()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebHost.Quit();
+#else
+            Application.Quit();
+#endif
+        }
 
         // A short note in the middle of the screen (clear of the rack and buttons) that fades on its own.
         protected void Toast(string text)

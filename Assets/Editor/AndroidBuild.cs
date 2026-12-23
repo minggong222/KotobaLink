@@ -20,6 +20,8 @@ public static class AndroidBuild
     {
         var android = NamedBuildTarget.Android;
         PlayerSettings.productName = DisplayName;
+        // The game opens on its own menu, without the engine's logo first.
+        PlayerSettings.SplashScreen.show = false;
         PlayerSettings.SetApplicationIdentifier(android, PackageName);
         // Google Play takes only 64-bit, IL2CPP builds.
         PlayerSettings.SetScriptingBackend(android, ScriptingImplementation.IL2CPP);

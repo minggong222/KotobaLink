@@ -37,11 +37,19 @@ namespace KotobaLink
                 () => SceneManager.LoadScene("Game"), primary: true, fontSize: 34);
             Control(Box(buttons, "Learn", new Vector2(.212f, .09f), new Vector2(.386f, .91f)), "첫걸음",
                 () => SceneManager.LoadScene("Learn"), fontSize: 27);
+#if UNITY_WEBGL
+            // No online play in a browser: the three small buttons move up beside 첫걸음.
+            Control(Box(buttons, "Help", new Vector2(.398f, .09f), new Vector2(.528f, .91f)), "도움말", Help, fontSize: 27);
+            Control(Box(buttons, "Word book", new Vector2(.54f, .09f), new Vector2(.671f, .91f)), "단어장",
+                WordBookPanel, fontSize: 27);
+            Control(Box(buttons, "Settings", new Vector2(.683f, .09f), new Vector2(.814f, .91f)), "설정", Settings, fontSize: 27);
+#else
             Control(Box(buttons, "Online", new Vector2(.398f, .09f), new Vector2(.572f, .91f)), "온라인 대전", OnlinePanel, fontSize: 27);
             Control(Box(buttons, "Help", new Vector2(.584f, .09f), new Vector2(.714f, .91f)), "도움말", Help, fontSize: 27);
             Control(Box(buttons, "Word book", new Vector2(.726f, .09f), new Vector2(.857f, .91f)), "단어장",
                 WordBookPanel, fontSize: 27);
             Control(Box(buttons, "Settings", new Vector2(.869f, .09f), new Vector2(1, .91f)), "설정", Settings, fontSize: 27);
+#endif
             // Something new every day, so it says how today stands.
             var due = MyWords.Due.Count;
             var today = DailyWords.Done ? $"오늘의 단어 완료, {DailyWords.Streak}일 연속" : $"오늘의 단어 {DailyWords.Count}개";
