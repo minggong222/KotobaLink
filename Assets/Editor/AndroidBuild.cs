@@ -81,13 +81,17 @@ public static class AndroidBuild
 
     /// <summary>Google Play upload: a signed app bundle. Each successful build moves the version code up by one.</summary>
     [MenuItem("Tools/KotobaLink/Android/2. 출시 빌드 (AAB, Google Play용)")]
-    public static void BuildBundle() => Build(true);
+    public static void BuildBundle() => Build(true, true);
 
     /// <summary>An APK to install directly on a phone, for testing.</summary>
     [MenuItem("Tools/KotobaLink/Android/3. 테스트 빌드 (APK, 직접 설치용)")]
-    public static void BuildApk() => Build(false);
+    public static void BuildApk() => Build(false, false);
 
-    private static void Build(bool bundle)
+    /// <summary>Stores that take an APK, such as ONE store: signed with the upload key. The version code moves up as for a bundle.</summary>
+    [MenuItem("Tools/KotobaLink/Android/4. 출시 빌드 (APK, 원스토어용)")]
+    public static void BuildReleaseApk() => Build(false, true);
+
+    private static void Build(bool bundle, bool release)
     {
         if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Android, BuildTarget.Android))
         {
@@ -102,14 +106,19 @@ public static class AndroidBuild
             Fail("플랫폼을 Android로 전환했습니다. 전환이 끝나면 메뉴를 한 번 더 눌러 빌드하세요.");
             return;
         }
+        if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+        {
+            Fail("스크립트를 컴파일하는 중입니다. 오른쪽 아래의 진행 표시가 사라진 뒤 다시 누르세요.");
+            return;
+        }
         Apply();
-        if (bundle && !Signing())
+        if (release && !Signing())
             return;
 
         EditorUserBuildSettings.buildAppBundle = bundle;
         Directory.CreateDirectory(OutputFolder);
         var code = PlayerSettings.Android.bundleVersionCode;
-        var file = $"{OutputFolder}/KotobaLink-{PlayerSettings.bundleVersion}-{code}.{(bundle ? "aab" : "apk")}";
+        var file = $"{OutputFolder}/KotobaLink-{PlayerSettings.bundleVersion}-{code}{(release ? "" : "-test")}.{(bundle ? "aab" : "apk")}";
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
             scenes = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray(),
@@ -123,7 +132,7 @@ public static class AndroidBuild
             Fail($"빌드 실패 ({report.summary.totalErrors}개 오류). Console을 확인하세요.");
             return;
         }
-        if (bundle)
+        if (release)
         {
             // Google Play refuses a version code it has already seen.
             PlayerSettings.Android.bundleVersionCode = code + 1;
