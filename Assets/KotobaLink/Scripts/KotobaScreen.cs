@@ -146,7 +146,7 @@ namespace KotobaLink
         protected static int Difficulty => Mathf.Clamp(PlayerPrefs.GetInt("difficulty", 1), 0, DifficultyNames.Length - 1);
         /// <summary>How many AI seats join a new game (1 to 3).</summary>
         protected static int Opponents => Mathf.Clamp(PlayerPrefs.GetInt("opponents", 1), 1, 3);
-        protected static readonly string[] ReadingNames = { "끔", "첫걸음만", "항상" };
+        protected static readonly string[] ReadingNames = { "끔", "단어 맞추기만", "항상" };
         /// <summary>Where tiles show their sound in hangul: nowhere, in the first-steps lessons, or everywhere.</summary>
         protected static int Readings => Mathf.Clamp(PlayerPrefs.GetInt("readings", 1), 0, ReadingNames.Length - 1);
         protected static float MusicVolume => PlayerPrefs.GetFloat("music", 0.65f);

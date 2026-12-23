@@ -70,7 +70,7 @@ namespace KotobaLink
         /// <summary>Set before the scene loads: a beginners' game with few tiles and easy words, reached from the lessons.</summary>
         public static bool Lesson { get; set; }
         private static string MenuScene => Lesson ? "Learn" : "MainMenu";
-        public bool ShowReadings => Readings == 2 || Lesson && Readings == 1;
+        public bool ShowReadings => Readings == 2;
         private int BotCount => Lesson ? 1 : Opponents;
 
         // The seat this device plays: 0 offline and for the online host, the given seat for an online guest.

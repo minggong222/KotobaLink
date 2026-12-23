@@ -3,6 +3,10 @@
     "unity": {
       "type": "http",
       "url": "http://127.0.0.1:8765/mcp"
+    },
+    "devcenter-mcp": {
+      "type": "http",
+      "url": "https://mcp-console.onestore.net/mcp"
     }
   }
 }

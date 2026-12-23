@@ -117,7 +117,7 @@ namespace KotobaLink
         private readonly List<Piece> pieces = new();
 
         private bool Asking => question != null;
-        public bool ShowReadings => Readings >= 1 && lesson != Letters;
+        public bool ShowReadings => lesson != Letters && (Readings == 2 || Readings == 1 && lesson == Spell);
 
         protected override void Awake()
         {
@@ -321,13 +321,13 @@ namespace KotobaLink
             else if (item == Daily)
                 queue.AddRange(DailyWords.Words(words, everyday).Select(word => WordQuestion(word, words, false)));
             else if (item == Review)
-                queue.AddRange(MyWords.Due.Take(ReviewLength).Select(entry => WordQuestion(entry.Word, words, false, true)));
+                queue.AddRange(MyWords.Due.Take(ReviewLength).Select(entry => WordQuestion(entry.Word, words, false)));
             else
             {
                 var theme = words.Where(word => word.Theme == name).ToList();
                 // Words not spelled yet come first, so two rounds go through a whole theme.
                 queue.AddRange(Shuffled(theme).OrderBy(LearnProgress.Knows).Take(RoundLength)
-                    .Select(word => WordQuestion(word, theme, item == Gap)));
+                    .Select(word => WordQuestion(word, theme, item == Gap, item == Spell)));
             }
             firstTryTotal = queue.Count;
             Open(item == Letters ? item.Title : $"{item.Title}  {name}", "", "‹ 목록", () => Overview(item));
@@ -357,7 +357,7 @@ namespace KotobaLink
             };
         }
 
-        private static Question WordQuestion(BeginnerWord word, List<BeginnerWord> theme, bool gap, bool review = false)
+        private static Question WordQuestion(BeginnerWord word, List<BeginnerWord> theme, bool gap, bool sound = false)
         {
             var answer = word.Word;
             var letters = Shuffled(theme.SelectMany(other => other.Word).Where(letter => answer.IndexOf(letter) < 0));
@@ -375,8 +375,9 @@ namespace KotobaLink
             return new Question
             {
                 Prompt = word.Meaning,
-                // A new word is shown with its sound; once spelled without help it has to be remembered.
-                Note = review || LearnProgress.Knows(word) ? "" : word.Reading,
+                // 단어 맞추기 shows a new word with its sound, until it has been spelled once without help.
+                // Everywhere else a word is asked by its meaning alone, so it has to be recalled.
+                Note = sound && !LearnProgress.Knows(word) ? word.Reading : "",
                 Answer = answer,
                 Given = given,
                 Pool = pool,
