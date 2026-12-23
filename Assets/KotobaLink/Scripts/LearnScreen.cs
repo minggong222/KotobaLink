@@ -742,7 +742,7 @@ namespace KotobaLink
                 Destroy(panel.parent.gameObject);
                 action();
             }
-            var again = Control(Box(panel, "Again", new Vector2(.12f, .08f), new Vector2(.36f, .195f)), item == Review ? "더 복습하기" : "다시 하기",
+            var again = Control(Box(panel, "Again", new Vector2(.12f, .08f), new Vector2(.36f, .195f)), item == Review ? "복습 계속하기" : "다시 하기",
                 () => Go(() => StartRound(item, name)));
             again.interactable = item != Review || MyWords.Due.Count > 0;
             Control(Box(panel, "Back", new Vector2(.38f, .08f), new Vector2(.62f, .195f)), "목록", () => Go(() => Overview(item)));
@@ -848,7 +848,7 @@ namespace KotobaLink
             var sheet = Sheet(Pin(area, "My words", Vector2.zero, Vector2.one, new Vector2(150, 44), new Vector2(-150, -150)), 2f);
             if (entries.Count == 0)
             {
-                PaperLabel(sheet, "Empty", "아직 담은 단어가 없습니다.\n오늘의 단어를 외우거나, 메뉴의 단어장에서 ‘담기’를 누르면 여기에 모입니다.",
+                PaperLabel(sheet, "Empty", "아직 담은 단어가 없습니다.\n오늘의 단어를 외우거나, 메뉴의 단어장에서 ‘복습 추가’를 누르면 여기에 모입니다.",
                     new Vector2(.1f, .3f), new Vector2(.9f, .7f), 25).lineSpacing = 1.2f;
                 return;
             }

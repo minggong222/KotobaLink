@@ -544,7 +544,7 @@ namespace KotobaLink
                         known ? PaperText : PaperFaint, TextAnchor.UpperLeft);
                     text.lineSpacing = 1.15f;
                     // Rows are as tall as their meaning; the word hangs beside its first line.
-                    text.gameObject.AddComponent<LayoutElement>().minHeight = 34;
+                    text.gameObject.AddComponent<LayoutElement>().minHeight = 48;
                     var name = Label(Pin(row, "Kana", Vector2.up, Vector2.up, new Vector2(-WordColumn, -36), new Vector2(-14, 1)), word, 26,
                         PaperText, TextAnchor.UpperLeft);
                     name.fontStyle = FontStyle.Bold;
@@ -557,20 +557,20 @@ namespace KotobaLink
                         continue;
                     var kept = MyWords.Has(word);
                     Button button = null;
-                    button = Control(Pin(row, "Keep " + word, Vector2.one, Vector2.one, new Vector2(6, -38), new Vector2(84, 0)), kept ? "담음" : "담기", () =>
+                    button = Control(Pin(row, "Keep " + word, Vector2.one, Vector2.one, new Vector2(6, -46), new Vector2(124, 0)), kept ? "복습 중" : "복습 추가", () =>
                     {
                         MyWords.Add(keep);
                         Sound(Media.Tile);
                         button.interactable = false;
-                        button.GetComponentInChildren<Text>().text = "담음";
-                    }, fontSize: 17);
+                        button.GetComponentInChildren<Text>().text = "복습 중";
+                    }, fontSize: 20);
                     button.interactable = !kept;
                 }
             }
             if (entries.Count > 0)
             {
                 rows.padding.left = WordColumn;
-                rows.padding.right = 90;
+                rows.padding.right = 130;
             }
             ShowMore();
             var scroll = viewport.gameObject.AddComponent<ScrollRect>();
