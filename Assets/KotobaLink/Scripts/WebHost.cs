@@ -12,6 +12,7 @@ namespace KotobaLink
     {
         [DllImport("__Internal")] private static extern void KotobaWebQuit();
         [DllImport("__Internal")] private static extern void KotobaWebReady();
+        [DllImport("__Internal")] private static extern void KotobaWebCount(string name);
 
         private static bool paused, silent;
 
@@ -30,6 +31,9 @@ namespace KotobaLink
             PlayerPrefs.Save();
             KotobaWebQuit();
         }
+
+        /// <summary>Counts one anonymous event, such as a game started, on the page's visit counter.</summary>
+        public static void Count(string name) => KotobaWebCount(name);
 
         // Sent by the page.
         public void Pause() { paused = true; Apply(); }

@@ -163,6 +163,9 @@ namespace KotobaLink
 
         private void CreateMatch()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebHost.Count(Lesson ? "practice-start" : "match-start");
+#endif
             var seed = UnityEngine.Random.Range(0, int.MaxValue);
             if (online == null)
             {
@@ -1346,6 +1349,9 @@ namespace KotobaLink
             if (!recorded)
             {
                 recorded = true;
+#if UNITY_WEBGL && !UNITY_EDITOR
+                WebHost.Count(Lesson ? "practice-end" : "match-end");
+#endif
                 // Practice games stay out of the overall record.
                 if (Lesson && match.Winner == Local)
                     LearnProgress.Win();

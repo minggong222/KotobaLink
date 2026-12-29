@@ -298,6 +298,9 @@ namespace KotobaLink
 
         private void StartRound(Lesson item, string name)
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            WebHost.Count(item == Daily ? "daily-start" : item == Review ? "review-start" : "lesson-start");
+#endif
             lesson = item;
             set = name;
             queue.Clear();

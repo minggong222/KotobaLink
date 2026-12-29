@@ -5,5 +5,8 @@ mergeInto(LibraryManager.library, {
   },
   KotobaWebReady: function () {
     if (window.kotobaHost && window.kotobaHost.ready) window.kotobaHost.ready();
+  },
+  KotobaWebCount: function (name) {
+    if (window.kotobaHost && window.kotobaHost.count) window.kotobaHost.count(UTF8ToString(name));
   }
 });

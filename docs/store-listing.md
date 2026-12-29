@@ -71,5 +71,5 @@ Kotoba Link - 일본어 단어 타일 게임
 ## 개인정보
 
 - 처리방침 주소: https://github.com/minggong222/KotobaLink/blob/main/docs/privacy-policy.md
-- 수집하는 개인정보: 없음. 웹 버전은 기록을 기기(브라우저)에만 저장합니다. 안드로이드 앱은 온라인 대전 때만 익명 ID, 닉네임, 접속 정보가 Unity 서비스에서 처리됩니다.
+- 수집하는 개인정보: 없음. 웹 버전은 게임 기록을 기기(브라우저)에만 저장하고, 익명 방문 통계(GoatCounter, 쿠키 없음)를 냅니다. 안드로이드 앱은 온라인 대전 때만 익명 ID, 닉네임, 접속 정보가 Unity 서비스에서 처리됩니다.
 - 실행 URL(웹게임): https://minggong222.github.io/KotobaLink/
