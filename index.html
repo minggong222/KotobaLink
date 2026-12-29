@@ -69,6 +69,7 @@
       if (shown || !game || !gameReady) return;
       shown = true;
       loading.remove();
+      count("loaded");
       if (silent) send("Silent", 1);
       if (sdk) {
         sdk.setLoadingProgress(100);
@@ -76,7 +77,33 @@
       }
     }
 
+    // Anonymous counts of visits and games started, kept by GoatCounter. Empty means nothing is sent.
+    // Only the name of the event, the site the visitor came from and the screen width go out: no cookie, no ID,
+    // and never the page's address, which inside the store may carry the store's own values.
+    // Opening the page once with #nocount leaves that browser out of the counts, #count puts it back.
+    const COUNTER = "https://kotobalink.goatcounter.com/count";
+    const place = window.parent === window ? "web" : "onestore";
+    let counting = COUNTER !== "" && !navigator.webdriver && !/^(localhost|127\.|192\.168\.)/.test(location.hostname);
+    try {
+      if (location.hash === "#nocount") localStorage.setItem("nocount", "1");
+      if (location.hash === "#count") localStorage.removeItem("nocount");
+      if (localStorage.getItem("nocount")) counting = false;
+    } catch { /* storage can be closed to a framed page */ }
+
+    function count(name) {
+      if (!counting) return;
+      let from = "";
+      try { from = new URL(document.referrer).origin; } catch { /* opened directly */ }
+      const values = new URLSearchParams({ p: name ? place + "/" + name : "/" + place, t: name || place, r: from,
+        s: window.screen.width, rnd: Math.random().toString(36).slice(2, 7) });
+      if (name) values.set("e", "true");
+      fetch(COUNTER + "?" + values, { method: "POST", mode: "no-cors", keepalive: true, credentials: "omit",
+        referrerPolicy: "no-referrer" }).catch(() => {});
+    }
+    count();
+
     window.kotobaHost = {
+      count,
       ready() { gameReady = true; show(); },
       quit() { if (sdk) sdk.quit(); }
     };
