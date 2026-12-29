@@ -4,19 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>{{{ PRODUCT_NAME }}}</title>
+  <!-- Opened from a phone's home screen, the game fills the screen without the browser's bars. -->
+  <link rel="manifest" href="app.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-180.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Kotoba Link">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#231f20">
   <style>
     html, body { margin: 0; height: 100%; background: #231f20; overflow: hidden; touch-action: none; }
-    #stage { position: fixed; inset: 0; box-sizing: border-box; }
+    #stage { position: fixed; inset: 0; box-sizing: border-box;
+      padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
     #unity-canvas { width: 100%; height: 100%; display: block; background: #231f20; outline: none; }
     #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 14px; color: #e9dfc8; font: 16px sans-serif; background: #231f20; }
     #bar { width: min(60vw, 320px); height: 6px; border-radius: 3px; background: #4a4144; overflow: hidden; }
     #fill { width: 0; height: 100%; background: #c8402f; transition: width .2s; }
+    #full { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; width: max-content; max-width: calc(100vw - 24px); word-break: keep-all; border-radius: 22px; overflow: hidden;
+      background: rgba(35, 31, 32, .92); color: #f3ead6; font: 15px/1.4 sans-serif; }
+    #full[hidden] { display: none; }
+    #full button { min-height: 44px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+    #full-text { padding: 8px 4px 8px 18px; text-align: left; }
+    #full-close { min-width: 44px; font-size: 20px !important; }
   </style>
 </head>
 <body>
   <div id="stage"><canvas id="unity-canvas" tabindex="-1"></canvas></div>
   <div id="loading"><div id="bar"><div id="fill"></div></div><div id="note">불러오는 중</div></div>
+  <div id="full" hidden><button id="full-text"></button><button id="full-close" aria-label="닫기">×</button></div>
   <script type="module">
     // Inside ONE store's app the page is framed by the store, and its SDK carries loading, pause, back and exit.
     // Anywhere else the game simply runs on its own.
@@ -70,6 +88,7 @@
       shown = true;
       loading.remove();
       count("loaded");
+      offerFullScreen();
       if (silent) send("Silent", 1);
       if (sdk) {
         sdk.setLoadingProgress(100);
@@ -101,6 +120,38 @@
         referrerPolicy: "no-referrer" }).catch(() => {});
     }
     count();
+
+    // Offers the whole screen once the menu is up. An iPhone gives it only to a game opened from the home screen,
+    // so there the offer is how to put it there. It goes away by itself, before it can cover a game.
+    function offerFullScreen() {
+      const standalone = navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
+      if (place !== "web" || standalone) return;
+      const root = document.documentElement, agent = navigator.userAgent;
+      const enter = root.requestFullscreen || root.webkitRequestFullscreen;
+      const iPhone = /iPhone|iPod/.test(agent), touch = matchMedia("(pointer: coarse)").matches;
+      const can = enter && (document.fullscreenEnabled || document.webkitFullscreenEnabled);
+      if (!can && !iPhone || can && !touch) return;
+      try { if (localStorage.getItem("nofull")) return; } catch { /* storage can be closed */ }
+      const box = document.getElementById("full"), text = document.getElementById("full-text");
+      const hide = () => { box.hidden = true; };
+      text.textContent = can ? "전체 화면으로 하기"
+        : /KAKAOTALK|NAVER|Instagram|FBAN|FBAV|Line\//i.test(agent) ? "전체 화면으로 하려면 Safari로 열어 주세요"
+        : "전체 화면으로 하려면: 공유 버튼 → 홈 화면에 추가";
+      text.onclick = async () => {
+        hide();
+        if (!can) return;
+        try {
+          await enter.call(root);
+          await screen.orientation.lock("landscape");
+        } catch { /* some browsers turn the screen only by hand */ }
+      };
+      document.getElementById("full-close").onclick = () => {
+        hide();
+        try { localStorage.setItem("nofull", "1"); } catch { /* asked again next time */ }
+      };
+      box.hidden = false;
+      setTimeout(hide, 12000);
+    }
 
     window.kotobaHost = {
       count,
